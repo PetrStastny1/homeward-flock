@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createThumbBot, thumbInput } from './bot.ts'
-import { DOG_SCARE, WOLF_WARNING } from './config.ts'
+import { DOG_SCARE, HERD_SECONDS, NIGHT_GRACE, WOLF_WARNING } from './config.ts'
 import { advance, createDay, homeward, NO_INPUT, step, type DayEvent, type DayInput, type DayState } from './day.ts'
 import { flockCentre } from './flock.ts'
 import { grassAt } from './valley.ts'
@@ -120,7 +120,7 @@ test('the dog scares a stalking wolf off; nothing is hurt', () => {
   assert.equal(wolf.state, 'fleeing')
 })
 
-test('a caught sheep bolts into the forest and is counted as chased, not lost for good', () => {
+test('a caught sheep left to the wolf ends up in the forest (back at dawn, without wool)', () => {
   const state = createDay({ day: 1, seed: 15 })
   state.started = true
   state.time = state.length * 0.6
@@ -144,26 +144,64 @@ test('a caught sheep bolts into the forest and is counted as chased, not lost fo
   assert.equal(prey.state, 'gone')
 })
 
-test('sheep walked into the pen are counted home; those left out at nightfall run away', () => {
+test('nightfall: penned sheep count, those near the gate slip in, the far ones run off till dawn', () => {
   const state = createDay({ day: 1, seed: 17 })
   state.started = true
-  for (const s of state.sheep.slice(0, 15)) {
+  for (const s of state.sheep.slice(0, 14)) {
     s.x = state.valley.home.x + ((s.id % 5) - 2) * 3
     s.y = state.valley.home.y
     s.wentOut = true
   }
+  const gateX = (state.valley.gate.x0 + state.valley.gate.x1) / 2
+  // One straggler just outside the gate, five far up the valley.
+  state.sheep[14].x = gateX + 12
+  state.sheep[14].y = state.valley.gate.y - 14
   for (const s of state.sheep.slice(15)) {
     s.x = 30 + s.id
-    s.y = 60
+    s.y = 40
   }
   state.shepherd.x = state.valley.home.x
   state.shepherd.y = state.valley.home.y + 4
-  state.time = state.length - 0.5
-  run(state, 1)
+  // Sunset does not end the day: there is a moonlit grace.
+  state.time = state.length - 0.1
+  run(state, 0.5)
+  assert.equal(state.night, true)
+  assert.equal(state.homeFor, 0)
+  state.time = state.length + NIGHT_GRACE - 0.05
+  run(state, 0.2)
   assert.ok(state.result)
   assert.equal(state.result.home, 15)
   assert.equal(state.result.ranAway, 5)
   assert.equal(state.result.allHome, false)
+})
+
+test('a sheep being herded off is saved when the shepherd gets there in time', () => {
+  const state = createDay({ day: 1, seed: 21 })
+  state.started = true
+  state.time = state.length * 0.6
+  run(state, 0.1)
+  const wolf = state.wolves[0]
+  const prey = state.sheep[4]
+  prey.x = 60
+  prey.y = 80
+  prey.wentOut = true
+  state.dogs[0].x = 60
+  state.dogs[0].y = 190
+  wolf.state = 'stalking'
+  wolf.target = 4
+  wolf.timer = 5
+  wolf.x = 61
+  wolf.y = 80
+  run(state, 0.1)
+  assert.equal(prey.state, 'bolting')
+  assert.equal(wolf.state, 'herding')
+  // The shepherd walks over within the window.
+  state.shepherd.x = prey.x + 3
+  state.shepherd.y = prey.y
+  const events = run(state, 0.1)
+  assert.ok(events.some((e) => e.type === 'rescued' && e.sheep === 4))
+  assert.equal(prey.state, 'out')
+  assert.ok(HERD_SECONDS >= 4)
 })
 
 test('the lantern says when it is time to head home', () => {
@@ -174,7 +212,7 @@ test('the lantern says when it is time to head home', () => {
   assert.equal(homeward(state), 'ok')
   state.time = state.length - 40
   assert.equal(homeward(state), 'go')
-  state.time = state.length - 10
+  state.time = state.length + 5
   assert.equal(homeward(state), 'late')
 })
 

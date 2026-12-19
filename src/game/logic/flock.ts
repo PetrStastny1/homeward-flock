@@ -3,6 +3,7 @@ import {
   EAT_RATE,
   FOREST_MARGIN,
   GRAZE_MIN,
+  HERD_SPEED,
   PEN,
   SHEEP_ACCEL,
   SHEEP_FLEE,
@@ -13,6 +14,8 @@ import {
   SHEEP_WALK,
   STRAGGLER_LEASH,
   WOLF_FEAR,
+  WOOL_CAP,
+  WOOL_CAP_PRIZE,
   WOOL_RATE,
 } from './config.ts'
 import type { DayEvent, DayState, Sheep } from './day.ts'
@@ -110,8 +113,8 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
         s.state = 'gone'
         continue
       }
-      s.vx = (dx / d) * SHEEP_FLEE
-      s.vy = (dy / d) * SHEEP_FLEE
+      s.vx = (dx / d) * HERD_SPEED
+      s.vy = (dy / d) * HERD_SPEED
       s.x += s.vx * dt
       s.y += s.vy * dt
       s.heading = Math.atan2(s.vy, s.vx)
@@ -234,7 +237,8 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
       valley.grass[i] = left - eaten
       const before = Math.floor(s.wool * 4)
       // Wool grows with the square of grass quality: the far flower meadows are worth the walk.
-      s.wool = Math.min(1, s.wool + WOOL_RATE * q * q * (eaten / (EAT_RATE * dt)) * dt)
+      const cap = q > 1 ? WOOL_CAP_PRIZE : WOOL_CAP
+      s.wool = Math.max(s.wool, Math.min(cap, s.wool + WOOL_RATE * q * q * (eaten / (EAT_RATE * dt)) * dt))
       if (Math.floor(s.wool * 4) > before) events.push({ type: 'woolUp', sheep: s.id })
     } else {
       s.grazing = false

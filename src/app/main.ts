@@ -325,6 +325,13 @@ function react(events: DayEvent[]): void {
       case 'bolt':
         sound.bleat(1.35)
         break
+      case 'rescued':
+        sound.bleat(1.1)
+        sound.coin()
+        break
+      case 'night':
+        sound.growl()
+        break
       case 'penned':
         sound.gate()
         break

@@ -367,7 +367,7 @@ export class Pasture {
       this.tuftBase[k * 3] = (c + 0.2 + rand() * 0.6) * TILE - W / 2
       this.tuftBase[k * 3 + 1] = (r + 0.2 + rand() * 0.6) * TILE - L / 2
       this.tuftBase[k * 3 + 2] = rand() * 6
-      const flower = q > 0.7 && rand() < 0.3
+      const flower = q > 0.7 && rand() < (q > 1 ? 0.65 : 0.3)
       tufts.setColorAt(k, flower ? FLOWER_TUFTS[Math.floor(rand() * FLOWER_TUFTS.length)] : colour.copy(TUFT_GOOD).lerp(TUFT_LUSH, q).multiplyScalar(0.9 + rand() * 0.2))
     })
     tufts.count = tiles.length
@@ -435,8 +435,10 @@ export class Pasture {
           let r = lush.r * n
           let gg = lush.g * n
           let b = lush.b * n
-          if (flower >= 0 && q > 0.65 && g > 0.45) {
-            const f = FLOWERS[flower]
+          // The alpine meadow is thick with flowers, so it reads as the prize from afar.
+          const alpine = q > 1 && (dx + dy * 2 + (r0 + c0)) % 3 === 0
+          if ((flower >= 0 && q > 0.65 && g > 0.45) || (alpine && g > 0.45)) {
+            const f = FLOWERS[flower >= 0 ? flower : (t >> 1) % FLOWERS.length]
             r = f.r
             gg = f.g
             b = f.b
@@ -557,7 +559,8 @@ export class Pasture {
       const speed = Math.hypot(s.vx, s.vy)
       this.phase[s.id] += dt * (2 + speed * 3.2)
       const ph = this.phase[s.id]
-      const size = 1 + s.wool * 0.85
+      // Up to a full fleece the sheep swell fast; the alpine meadow's extra wool adds a little more.
+      const size = 1 + Math.min(1, s.wool) * 0.85 + Math.max(0, s.wool - 1) * 0.6
       const bob = reduceMotion ? 0 : Math.abs(Math.sin(ph)) * Math.min(0.12, speed * 0.04)
       const bodyY = 0.4 + 0.4 * size + bob
       const x = s.x - W / 2

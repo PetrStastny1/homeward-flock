@@ -1,4 +1,4 @@
-import { DUSK_AT, GOLDEN_AT, WHISTLE_COOLDOWN, WOOL_PRICE } from '../game/logic/config.ts'
+import { DUSK_AT, GOLDEN_AT, NIGHT_GRACE, WHISTLE_COOLDOWN, WOOL_PRICE } from '../game/logic/config.ts'
 import { dayFraction, homeward, type DayState } from '../game/logic/day.ts'
 import type { Pasture } from '../game/render3d/pasture.ts'
 import { t } from '../i18n/i18n.ts'
@@ -136,6 +136,8 @@ export class Hud {
     this.sunDot.setAttribute('cx', p.x.toFixed(1))
     this.sunDot.setAttribute('cy', p.y.toFixed(1))
     this.sunDot.setAttribute('fill', f < GOLDEN_AT ? '#ffd25e' : f < DUSK_AT ? '#ffa94a' : '#f3f0ff')
+    // After sunset the moon waits at the end of the arc, shrinking with the moonlit grace.
+    this.sunDot.setAttribute('r', state.night ? `${(5 + 6 * Math.max(0, 1 - (state.time - state.length) / NIGHT_GRACE)).toFixed(1)}` : '11')
     this.hint.hidden = state.started
     // The corner reminder takes over from the big hint once the day is under way.
     if (this.keysHint) this.keysHint.hidden = !state.started
@@ -165,11 +167,13 @@ export class Hud {
     state.wolves.forEach((wolf, i) => {
       while (this.wolfMarkers.length <= i) this.wolfMarkers.push(this.marker('wolf', 'eyes'))
       const m = this.wolfMarkers[i]
-      if (wolf.state !== 'warning' && wolf.state !== 'stalking') {
+      if (wolf.state !== 'warning' && wolf.state !== 'stalking' && wolf.state !== 'herding') {
         m.hidden = true
         return
       }
-      this.place(m, pasture.toScreen(wolf.x, wolf.y, width, height, 1), width, height, wolf.state === 'warning')
+      // A sheep being driven off gets a red ring: the few seconds to go and fetch it.
+      m.classList.toggle('herding', wolf.state === 'herding')
+      this.place(m, pasture.toScreen(wolf.x, wolf.y, width, height, 1), width, height, wolf.state !== 'stalking')
     })
     const late = homeward(state)
     if (f >= GOLDEN_AT || late !== 'ok') {

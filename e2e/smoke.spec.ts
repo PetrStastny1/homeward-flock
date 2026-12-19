@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-type Hooks = { homeward: { state: () => { time: number; length: number; started: boolean; day: number; sheep: unknown[]; whistle: { cooldown: number } }; mode: () => string } }
+type Hooks = { homeward: { state: () => { time: number; length: number; started: boolean; day: number; sheep: { y: number }[]; whistle: { cooldown: number } }; mode: () => string } }
 
 function watchErrors(page: Page): string[] {
   const errors: string[] = []
@@ -43,10 +43,11 @@ test('nightfall ends the day: flock counted, wool sold, salaš, then day 2 with 
   await page.keyboard.down('ArrowUp')
   await page.waitForTimeout(300)
   await page.keyboard.up('ArrowUp')
-  // Jump to the end of the day: everyone is still out, so they run off and nothing is sold.
+  // Jump to the end of the moonlit grace with the whole flock far up the valley: they run off, nothing is sold.
   await page.evaluate(() => {
     const s = (window as unknown as Hooks).homeward.state()
-    s.time = s.length - 0.05
+    for (const sheep of s.sheep) sheep.y = 40
+    s.time = s.length + 15 - 0.05
   })
   await expect(page.getByTestId('results')).toBeVisible()
   await expect(page.getByTestId('home-count')).toHaveText('0')

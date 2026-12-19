@@ -1,6 +1,6 @@
 # Status: Homeward Flock prototype
 
-Updated 2026-12-19.
+Updated 2026-12-19 (tuning round 1 on branch `prototype`).
 
 - **Goal:** a 2–3 day prototype of one day on the pasture, to decide go/kill against the critic's conditions in /home/claude/research/pastyr-posudek.md (section B.6, point 7).
 - **Repo:** local only, /home/claude/homeward-flock. `main` holds the initial commit; the prototype is on branch `prototype`. No remote, no push, no deploy.
@@ -27,10 +27,19 @@ Updated 2026-12-19.
 | (c) 60 fps with 40 sheep | **CPU case made, not proven on a phone.** Heaviest moment (40 sheep, 3 wolves, dusk), `tools/capture/perf.ts`: game JS per frame 1.26 ms on this Xeon (logic step 0.44, scene update 0.48, HUD 0.34) and 5.46 ms with 4× CPU throttle (mid-Android proxy); logic alone 0.11–0.22 ms/step (`npm run perf:logic`). 14–22 draw calls, ~61 k triangles, no shadow maps, no post-processing, DPR ≤ 2 with adaptive resolution. `renderer.render()` took 3 ms (12 ms at 4×) here, but that includes SwiftShader rasterising on the CPU; on a phone that is GPU work. No GPU and no real device here, so fps is not measured. |
 | (a) the first minute is fun | **Not proven; needs a human.** What works: readable without text (hand hint, sun arc, fattening sheep, coin counter climbing, lantern, eyes at the forest). What does not yet: there is almost no risk. Wolves practically never take a sheep from a player who keeps moving (dog + lantern win), so dusk tension is mostly visual; the only real loss is the nightfall cliff, which is all-or-nothing. |
 
+## Tuning round 1 (wolves, night, alpine meadow)
+
+- **Wolves are a real threat now:** they come out a little ahead of the flock's route, aim where a sheep will be, and pick edge sheep away from the lantern. A caught sheep is no longer gone at once: the wolf herds it toward the forest at 6 m/s with a red ring and an edge marker; for 5 s the shepherd (6 m) or the dog (6.5 m) can take it back. The dog notices only after 3 s and stops engaging stalking wolves while it is fetching a stray.
+- **Milder night:** sunset is followed by 15 s of moonlight (the moon shrinks on the sun arc); then sheep within 30 m of the gate slip in with their wool, the rest spend the night out and come back at dawn without wool. Nothing is ever lost for good.
+- **Choice per day: the alpine meadow.** Every day has a flower-thick meadow by the forest (grass 1.8: about 3× the wool rate, fleece up to 1.6). From 30 % of the day a flock grazing there draws its own wolf, again and again.
+- **Measured (logic, 30 runs × 3 days, `npm run sim -- 30 <style> [margin]`), day 3 sheep home / lost to wolves per day:** careful 100 % / 0.0; naive (never answers wolves or whistles) 96 % / 1.1 (with upgrades bought); late (careful, leaves with zero slack) 97 % mean, 29/30 runs ≥ 80 %, 6.8 sheep slip in at night, 1.0 out overnight; safe-late (skips the alpine meadow) 99 %. Day 3 without upgrades (15 runs): naive gets 4.7 sheep caught per day, the dog saves about half, ~2.3 lost; careful gets 1.3 caught and saves all.
+- **Browser check (round 1):** careful thumb bot at 390×844 with real touch events: day 1 20/20, day 2 26/26, day 3 32/32 (it walks at every wolf, so no sheep was caught). The rescue screenshot (phone-7) is staged through the `?test` hooks.
+- **Economy now leans to the alpine meadow:** careful wool on day 3 is 38.9 vs 28.6 for the safe route, so coins run high (≈ 600 on day 3) and all three upgrades are affordable by day 3. Needs a price pass before a full version.
+
 ## Open (in priority order)
 
-1. **Tension tuning before any human test:** wolves need to be able to take an outer sheep from a stalled or spread flock (e.g. dog busy with a stray, wolves from two sides at once), so a careful player loses 0–2 and a greedy one loses some to wolves instead of everything to the night.
-2. Soften the nightfall cliff (e.g. sheep within reach of the gate still count, or a short last-light window).
+1. Done in tuning round 1 (see above): wolf threat, milder night, alpine meadow. Still to check by hand: whether the red-ring rescue reads clearly on a phone.
+2. Prices: with the alpine meadow coins come too fast for the 150/220/300 upgrades.
 3. Human playtest on a mid Android phone: first-minute fun, the one-thumb feel, real fps.
 4. Not in the prototype: CrazyGames/Poki adapter, music, onboarding beyond the hand hint, economy simulation for 60 days, more valleys.
 5. `?test` hooks also work in the production build; remove before any portal build.

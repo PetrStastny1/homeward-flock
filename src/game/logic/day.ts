@@ -1,4 +1,4 @@
-import { DAY_SECONDS, DUSK_AT, GOLDEN_AT, PEN, SHEPHERD_ACCEL, SHEPHERD_SPEED, STEP, WHISTLE_COOLDOWN, WHISTLE_SECONDS, recipeForDay, type DayRecipe, type UpgradeId } from './config.ts'
+import { DAY_SECONDS, DUSK_AT, GOLDEN_AT, NIGHT_GRACE, NIGHT_HOME_RADIUS, PEN, SHEPHERD_ACCEL, SHEPHERD_SPEED, STEP, WHISTLE_COOLDOWN, WHISTLE_SECONDS, recipeForDay, type DayRecipe, type UpgradeId } from './config.ts'
 import { stepDogs } from './dog.ts'
 import { flockCentre, stepSheep } from './flock.ts'
 import { seeded } from './rng.ts'
@@ -44,7 +44,8 @@ export interface Dog extends Body {
   barkCooldown: number
 }
 
-export type WolfState = 'waiting' | 'warning' | 'stalking' | 'fleeing'
+/** herding: driving a caught sheep off to the forest; the shepherd or the dog can still take it back. */
+export type WolfState = 'waiting' | 'warning' | 'stalking' | 'herding' | 'fleeing'
 
 export interface Wolf extends Body {
   id: number
@@ -73,9 +74,11 @@ export type DayEvent =
   | { type: 'whistle' }
   | { type: 'golden' }
   | { type: 'dusk' }
+  | { type: 'night' }
   | { type: 'wolfWarn'; wolf: number }
   | { type: 'wolfScared'; wolf: number }
   | { type: 'bolt'; sheep: number }
+  | { type: 'rescued'; sheep: number }
   | { type: 'penned'; sheep: number }
   | { type: 'end' }
 
@@ -86,6 +89,8 @@ export interface DayResult {
   ranAway: number
   /** Chased into the forest by a wolf: back tomorrow without wool. */
   chased: number
+  /** Out at nightfall but close enough to slip in through the gate on their own. */
+  slippedIn: number
   wool: number
   allHome: boolean
   stars: number
@@ -106,6 +111,8 @@ export interface DayState {
   dogs: Dog[]
   wolves: Wolf[]
   wolvesSpawned: number
+  /** The early wolf from the alpine meadow's forest has come out. */
+  prizeWolf: boolean
   whistle: { active: number; cooldown: number }
   /** Cached each step: robust flock centre and spread of the sheep out on the pasture. */
   flock: { x: number; y: number; spread: number; out: number }
@@ -115,6 +122,7 @@ export interface DayState {
   homeFor: number
   golden: boolean
   dusk: boolean
+  night: boolean
 }
 
 export interface DayOptions {
@@ -176,6 +184,7 @@ export function createDay(options: DayOptions): DayState {
     dogs,
     wolves: [],
     wolvesSpawned: 0,
+    prizeWolf: false,
     whistle: { active: 0, cooldown: 0 },
     flock: { x: gateX, y: PEN.y0 - 12, spread: 4, out: count },
     rand,
@@ -183,6 +192,7 @@ export function createDay(options: DayOptions): DayState {
     homeFor: 0,
     golden: false,
     dusk: false,
+    night: false,
   }
   state.flock = flockCentre(state)
   return state
@@ -257,7 +267,12 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
 
   const out = state.sheep.some((s) => s.state === 'out' || s.state === 'bolting')
   state.homeFor = out ? 0 : state.homeFor + dt
-  if (state.homeFor >= 1.2 || state.time >= state.length) finishDay(state, events)
+  if (!state.night && state.time >= state.length) {
+    state.night = true
+    events.push({ type: 'night' })
+  }
+  // Sunset is not the end: a short moonlit walk home, with the wolves still about.
+  if (state.homeFor >= 1.2 || state.time >= state.length + NIGHT_GRACE) finishDay(state, events)
 }
 
 function moveShepherd(state: DayState, input: DayInput, dt: number): void {
@@ -293,17 +308,21 @@ export function finishDay(state: DayState, events: DayEvent[]): void {
   let ranAway = 0
   let chased = 0
   let wool = 0
+  let slippedIn = 0
+  const gateX = (state.valley.gate.x0 + state.valley.gate.x1) / 2
   for (const s of state.sheep) {
-    if (s.state === 'penned') {
+    const nearHome = s.state === 'out' && Math.hypot(s.x - gateX, s.y - state.valley.gate.y) < NIGHT_HOME_RADIUS
+    if (s.state === 'penned' || nearHome) {
       home++
       wool += s.wool
+      if (nearHome) slippedIn++
     } else if (s.state === 'out') ranAway++
     else chased++
   }
   const allHome = home === state.sheep.length
   const beforeDark = state.time < state.length
   const stars = (beforeDark ? 1 : 0) + (ranAway + chased === 0 ? 1 : 0) + (wool >= state.recipe.woolTarget ? 1 : 0)
-  state.result = { total: state.sheep.length, home, ranAway, chased, wool, allHome, stars }
+  state.result = { total: state.sheep.length, home, ranAway, chased, slippedIn, wool, allHome, stars }
   events.push({ type: 'end' })
 }
 
@@ -320,8 +339,9 @@ export function homeward(state: DayState): 'ok' | 'go' | 'late' {
   if (flock.out === 0) return 'ok'
   const gateX = (valley.gate.x0 + valley.gate.x1) / 2
   const need = Math.hypot(flock.x - gateX, flock.y - valley.gate.y) / HOMEWARD_PACE
-  const left = state.length - state.time
-  if (left < need) return 'late'
-  if (left < need + HOMEWARD_SLACK) return 'go'
+  // 'go' aims at sunset; only missing the moonlit grace as well counts as 'late'.
+  const toSunset = state.length - state.time
+  if (toSunset + NIGHT_GRACE < need) return 'late'
+  if (toSunset < need + HOMEWARD_SLACK) return 'go'
   return 'ok'
 }

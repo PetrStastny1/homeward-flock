@@ -46,7 +46,7 @@ export const DOG_HEEL_SPEED = 7
 /** A sheep this much farther from the flock centre than the flock's own spread is a stray. */
 export const STRAY_EXTRA = 7
 /** The dog drives off a stalking wolf from this close. */
-export const DOG_SCARE = 8
+export const DOG_SCARE = 6.5
 /** A tap sends the dog to the point for this long, at a sprint. */
 export const DOG_COMMAND_SECONDS = 3.5
 
@@ -54,16 +54,31 @@ export const WHISTLE_SECONDS = 3
 export const WHISTLE_COOLDOWN = 9
 
 export const WOLF_WARNING = 3.5
-export const WOLF_SPEED = 7.5
+export const WOLF_SPEED = 8.5
 /** Within this of its prey the wolf lunges. */
 export const WOLF_LUNGE = 6
 export const WOLF_LUNGE_SPEED = 10
 export const WOLF_FLEE_SPEED = 9
 /** A wolf this close to a sheep makes it bolt into the forest. */
 export const WOLF_CATCH = 2.2
-export const WOLF_REST = 7
+export const WOLF_REST = 4
+/** A caught sheep is herded off at this pace, slower than the shepherd, so it can still be saved. */
+export const HERD_SPEED = 6
+/** How long a herded sheep can still be saved before it is gone into the wood for the night. */
+export const HERD_SECONDS = 5
+/** The shepherd's lantern frees a herded sheep from this close (to the sheep or the wolf). */
+export const RESCUE_REACH = 6
+/** At nightfall, sheep this close to the gate find their own way in (the bell ewe's bell, the lantern). */
+export const NIGHT_HOME_RADIUS = 30
+/** Seconds of moonlight after sunset to finish the walk home. */
+export const NIGHT_GRACE = 15
+/** Wool a sheep can carry; grass richer than 1 (the alpine meadow) lets it grow an extra-thick fleece. */
+export const WOOL_CAP = 1
+export const WOOL_CAP_PRIZE = 1.6
 /** Seconds between wolves of one evening. */
 export const WOLF_STAGGER = 1.5
+/** From this day fraction a flock on the alpine meadow draws its own wolf (it keeps coming back while they graze). */
+export const PRIZE_WOLF_AT = 0.3
 
 /** The pen (salaš ohrada) at the bottom of the valley; the gate is in its far fence. */
 export const PEN = { x0: 47, x1: 73, y0: 178, y1: 194 }
@@ -91,6 +106,8 @@ export interface PatchRecipe {
 
 export interface DayRecipe {
   sheep: number
+  /** The day's alpine meadow: the richest grass, far out by the forest, and a wolf comes out early near it. */
+  prize: PatchRecipe
   wolves: number
   rocks: number
   /** Grass everywhere outside the patches. */
@@ -108,6 +125,7 @@ export const DAYS: readonly DayRecipe[] = [
     rocks: 9,
     baseQuality: 0.16,
     woolTarget: 11,
+    prize: { x: 100, y: 62, r: 9, quality: 1.8 },
     patches: [
       { x: 62, y: 132, r: 13, quality: 0.55 },
       { x: 36, y: 92, r: 12, quality: 1 },
@@ -120,6 +138,7 @@ export const DAYS: readonly DayRecipe[] = [
     rocks: 12,
     baseQuality: 0.14,
     woolTarget: 15,
+    prize: { x: 20, y: 46, r: 9, quality: 1.8 },
     patches: [
       { x: 70, y: 138, r: 11, quality: 0.42 },
       { x: 82, y: 66, r: 13, quality: 1 },
@@ -132,6 +151,7 @@ export const DAYS: readonly DayRecipe[] = [
     rocks: 15,
     baseQuality: 0.12,
     woolTarget: 19,
+    prize: { x: 102, y: 50, r: 9, quality: 1.8 },
     patches: [
       { x: 44, y: 128, r: 10, quality: 0.42 },
       { x: 56, y: 40, r: 15, quality: 1 },

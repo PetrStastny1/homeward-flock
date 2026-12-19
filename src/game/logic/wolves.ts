@@ -1,10 +1,11 @@
-import { DUSK_AT, FOREST_MARGIN, HOME_MEADOW_RADIUS, PEN, SHEPHERD_SCARE, WOLF_CATCH, WOLF_FLEE_SPEED, WOLF_LUNGE, WOLF_LUNGE_SPEED, WOLF_REST, WOLF_SPEED, WOLF_STAGGER, WOLF_WARNING } from './config.ts'
+import { DOG_SCARE, DUSK_AT, FOREST_MARGIN, PRIZE_WOLF_AT, HERD_SECONDS, HOME_MEADOW_RADIUS, PEN, RESCUE_REACH, SHEPHERD_SCARE, WOLF_CATCH, WOLF_FLEE_SPEED, WOLF_LUNGE, WOLF_LUNGE_SPEED, WOLF_REST, WOLF_SPEED, WOLF_STAGGER, WOLF_WARNING } from './config.ts'
 import type { DayEvent, DayState, Wolf } from './day.ts'
 import { boltSheep } from './flock.ts'
 import type { Vec } from './vec.ts'
 
 /** Wolves never come out of the forest below this line: the pen side of the valley is open pasture. */
 const DEN_LOWEST = PEN.y0 - 24
+const DEN_AHEAD = 22
 
 /**
  * The `rank`-th nearest forest edge to the flock (left, right or the top), so the wolves of one evening come
@@ -12,7 +13,8 @@ const DEN_LOWEST = PEN.y0 - 24
  */
 export function denFor(state: DayState, rank: number): Vec {
   const { flock, valley } = state
-  const y = Math.min(DEN_LOWEST, Math.max(FOREST_MARGIN + 4, flock.y))
+  // A little ahead of the flock on its way home, so wolves cut across the route instead of trailing behind it.
+  const y = Math.min(DEN_LOWEST, Math.max(FOREST_MARGIN + 4, flock.y + DEN_AHEAD))
   const x = Math.min(valley.width - FOREST_MARGIN - 4, Math.max(FOREST_MARGIN + 4, flock.x))
   const edges = [
     { x: FOREST_MARGIN - 1, y },
@@ -22,14 +24,34 @@ export function denFor(state: DayState, rank: number): Vec {
   return edges[rank % edges.length]
 }
 
+/** Forest edge point nearest the alpine meadow, where its early wolf comes out. */
+function prizeDen(state: DayState, prize: Vec): Vec {
+  const { valley } = state
+  const edges = [
+    { x: FOREST_MARGIN - 1, y: prize.y },
+    { x: valley.width - FOREST_MARGIN + 1, y: prize.y },
+    { x: prize.x, y: FOREST_MARGIN - 1 },
+  ]
+  return edges.reduce((a, b) => (Math.hypot(b.x - prize.x, b.y - prize.y) < Math.hypot(a.x - prize.x, a.y - prize.y) ? b : a))
+}
+
+function spawn(state: DayState, den: Vec, events: DayEvent[]): void {
+  const wolf: Wolf = { id: state.wolves.length, x: den.x, y: den.y, vx: 0, vy: 0, heading: 0, state: 'warning', timer: WOLF_WARNING, den, target: -1 }
+  state.wolves.push(wolf)
+  events.push({ type: 'wolfWarn', wolf: wolf.id })
+}
+
 export function stepWolves(state: DayState, dt: number, events: DayEvent[]): void {
   const duskAt = state.length * DUSK_AT
   while (state.wolvesSpawned < state.recipe.wolves && state.time >= duskAt + state.wolvesSpawned * WOLF_STAGGER) {
-    const den = denFor(state, state.wolvesSpawned)
-    const wolf: Wolf = { id: state.wolvesSpawned, x: den.x, y: den.y, vx: 0, vy: 0, heading: 0, state: 'warning', timer: WOLF_WARNING, den, target: -1 }
-    state.wolves.push(wolf)
+    spawn(state, denFor(state, state.wolvesSpawned), events)
     state.wolvesSpawned++
-    events.push({ type: 'wolfWarn', wolf: wolf.id })
+  }
+  // The alpine meadow's price: a flock grazing there draws a wolf from the near forest long before dusk.
+  const prize = state.valley.patches.find((p) => p.prize)
+  if (prize && !state.prizeWolf && state.time >= state.length * PRIZE_WOLF_AT && Math.hypot(state.flock.x - prize.x, state.flock.y - prize.y) < prize.r + 12 && state.flock.out > 0) {
+    state.prizeWolf = true
+    spawn(state, prizeDen(state, prize), events)
   }
   const fenced = state.upgrades.includes('fence')
   const gateX = (state.valley.gate.x0 + state.valley.gate.x1) / 2
@@ -55,17 +77,48 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
           wolf.state = 'fleeing'
           break
         }
-        const lunge = Math.hypot(prey.x - wolf.x, prey.y - wolf.y) < WOLF_LUNGE
-        moveWolf(wolf, prey.x, prey.y, lunge ? WOLF_LUNGE_SPEED : WOLF_SPEED, dt)
+        const gap = Math.hypot(prey.x - wolf.x, prey.y - wolf.y)
+        const lunge = gap < WOLF_LUNGE
+        // Aim where the sheep will be, so a walking flock can be cut off, not just followed.
+        const lead = Math.min(2.5, gap / WOLF_SPEED)
+        moveWolf(wolf, prey.x + prey.vx * lead, prey.y + prey.vy * lead, lunge ? WOLF_LUNGE_SPEED : WOLF_SPEED, dt)
         const shepherd = Math.hypot(wolf.x - state.shepherd.x, wolf.y - state.shepherd.y)
         const homeMeadow = fenced && Math.hypot(wolf.x - gateX, wolf.y - state.valley.gate.y) < HOME_MEADOW_RADIUS
         if (shepherd < SHEPHERD_SCARE || homeMeadow) {
           wolf.state = 'fleeing'
           events.push({ type: 'wolfScared', wolf: wolf.id })
         } else if (Math.hypot(prey.x - wolf.x, prey.y - wolf.y) < WOLF_CATCH) {
-          // Nobody is hurt: the sheep bolts into the forest and the wolf, satisfied with the chase, goes back.
+          // Nobody is hurt: the wolf cuts the sheep off and drives it towards the forest, where it hides till dawn.
           boltSheep(state, prey, wolf.x, wolf.y, events)
+          wolf.state = 'herding'
+          wolf.timer = 0
+        }
+        break
+      }
+      case 'herding': {
+        wolf.timer += dt
+        const prey = state.sheep[wolf.target]
+        if (prey.state !== 'bolting') {
           wolf.state = 'fleeing'
+          break
+        }
+        // Trail behind the sheep, on the side away from the forest it is driven to.
+        const bx = prey.bolt!.x - prey.x
+        const by = prey.bolt!.y - prey.y
+        const bd = Math.hypot(bx, by) || 1
+        moveWolf(wolf, prey.x - (bx / bd) * 2, prey.y - (by / bd) * 2, WOLF_SPEED, dt)
+        const shepherdReach = Math.min(Math.hypot(prey.x - state.shepherd.x, prey.y - state.shepherd.y), Math.hypot(wolf.x - state.shepherd.x, wolf.y - state.shepherd.y))
+        const dogReach = Math.min(...state.dogs.map((d) => Math.hypot(wolf.x - d.x, wolf.y - d.y)))
+        if (wolf.timer > HERD_SECONDS) {
+          // Too late: the sheep runs on into the dark wood and the wolf slinks off.
+          wolf.state = 'fleeing'
+        } else if (shepherdReach < RESCUE_REACH || dogReach < DOG_SCARE) {
+          // Saved: the wolf gives up and the sheep turns back to the flock.
+          prey.state = 'out'
+          prey.bolt = null
+          prey.following = true
+          wolf.state = 'fleeing'
+          events.push({ type: 'wolfScared', wolf: wolf.id }, { type: 'rescued', sheep: prey.id })
         }
         break
       }
@@ -78,7 +131,7 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
         break
       case 'waiting':
         wolf.timer -= dt
-        if (wolf.timer <= 0 && state.time < state.length - WOLF_WARNING) {
+        if (wolf.timer <= 0) {
           wolf.den = denFor(state, wolf.id)
           wolf.x = wolf.den.x
           wolf.y = wolf.den.y
@@ -91,13 +144,13 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
   }
 }
 
-/** The nearest sheep, favouring those on the outside of the flock. */
+/** The nearest sheep, favouring those on the outside of the flock and away from the shepherd's lantern. */
 function pickPrey(state: DayState, wolf: Wolf): number {
   let best = -1
   let bestScore = Infinity
   for (const s of state.sheep) {
     if (s.state !== 'out') continue
-    const score = Math.hypot(s.x - wolf.x, s.y - wolf.y) - 0.8 * Math.hypot(s.x - state.flock.x, s.y - state.flock.y)
+    const score = Math.hypot(s.x - wolf.x, s.y - wolf.y) - 0.8 * Math.hypot(s.x - state.flock.x, s.y - state.flock.y) - 0.4 * Math.min(20, Math.hypot(s.x - state.shepherd.x, s.y - state.shepherd.y))
     if (score < bestScore) {
       bestScore = score
       best = s.id

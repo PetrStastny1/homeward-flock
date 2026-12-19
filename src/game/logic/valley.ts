@@ -13,6 +13,8 @@ export interface Patch {
   y: number
   r: number
   quality: number
+  /** The alpine meadow: best grass, earliest wolf. */
+  prize: boolean
 }
 
 export interface Fence {
@@ -80,11 +82,12 @@ export function createValley(recipe: DayRecipe, seed: number, fenced: boolean): 
   const rand = seeded(seed * 7919 + 17)
   const cols = VALLEY_WIDTH / TILE
   const rows = VALLEY_LENGTH / TILE
-  const patches: Patch[] = recipe.patches.map((p) => ({
+  const patches: Patch[] = [...recipe.patches, recipe.prize].map((p) => ({
     x: p.x + (rand() - 0.5) * 10,
     y: p.y + (rand() - 0.5) * 10,
     r: p.r,
     quality: p.quality,
+    prize: p === recipe.prize,
   }))
   const { fences, gate } = penFences(fenced)
   const rocks: Rock[] = []

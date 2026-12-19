@@ -33,6 +33,7 @@ interface Snapshot {
   target: { x: number; y: number } | null
   whistle: boolean
   thumb: { x: number; y: number; behind: boolean } | null
+  herding: number
 }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome' })
@@ -73,11 +74,11 @@ async function tapWhistle(): Promise<void> {
 
 const snapshot = () =>
   page.evaluate((s) => {
-    const h = (window as unknown as { homeward: { state: () => { time: number; started: boolean; result: Snapshot['result'] }; mode: () => string; thumb: (s: string) => { target: { x: number; y: number } | null; whistle: boolean }; toScreen: (x: number, y: number) => { x: number; y: number; behind: boolean } } }).homeward
+    const h = (window as unknown as { homeward: { state: () => { time: number; started: boolean; result: Snapshot['result']; wolves: { state: string; timer: number }[] }; mode: () => string; thumb: (s: string) => { target: { x: number; y: number } | null; whistle: boolean }; toScreen: (x: number, y: number) => { x: number; y: number; behind: boolean } } }).homeward
     const state = h.state()
     const mode = h.mode()
     const choice = mode === 'day' ? h.thumb(s) : { target: null, whistle: false }
-    return { mode, time: state.time, started: state.started, result: state.result, target: choice.target, whistle: choice.whistle, thumb: choice.target ? h.toScreen(choice.target.x, choice.target.y) : null }
+    return { mode, time: state.time, started: state.started, result: state.result, target: choice.target, whistle: choice.whistle, thumb: choice.target ? h.toScreen(choice.target.x, choice.target.y) : null, herding: Math.max(0, ...state.wolves.filter((w) => w.state === 'herding').map((w) => w.timer)) }
   }, style)
 
 const results: Snapshot['result'][] = []
@@ -111,6 +112,11 @@ for (let d = 1; d <= days; d++) {
         await thumb(thumbDown ? 'touchMove' : 'touchStart', x, y)
         thumbDown = true
       }
+    }
+    // SHOT_HERD: one picture per day of a sheep being driven off, a second into it.
+    if (process.env.SHOT_HERD && snap.herding > 1 && !taken.has('herd')) {
+      taken.add('herd')
+      await page.screenshot({ path: `${out}/day${d}-herding.png` })
     }
     for (const key of shots) {
       const [sd, ss] = key.split('@').map(Number)

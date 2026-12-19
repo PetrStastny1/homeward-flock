@@ -4,7 +4,9 @@ import { pushOut } from './valley.ts'
 
 const DOG_ACCEL = 30
 /** A stalking wolf this close to the flock centre is the dog's business before any stray. */
-const WOLF_WATCH = 20
+const WOLF_WATCH = 14
+/** Seconds before the dog notices a sheep being herded off. */
+const DOG_NOTICE = 3
 
 /**
  * The dog helps on its own, so a day plays with one thumb: it chases off stalking wolves, otherwise it runs
@@ -38,6 +40,17 @@ export function stepDogs(state: DayState, dt: number, events: DayEvent[]): void 
       return
     }
 
+    // A sheep being herded off comes before everything: the dog runs to free it.
+    // It notices only after a moment: a quick player gets there first, a slow one needs the dog.
+    const herder = state.wolves.find((w) => w.state === 'herding' && w.timer > DOG_NOTICE && !claimedWolves.has(w.id))
+    if (herder) {
+      claimedWolves.add(herder.id)
+      dog.job = 'wolf'
+      dog.target = herder.id
+      moveDog(state, dog, herder.x, herder.y, DOG_SPEED, dt)
+      scareWolves(state, dog, index, events)
+      return
+    }
     // Wolves first, unless it is busy bringing back a stray (a tap or the whistle can still redirect it).
     const busy = dog.job === 'fetch' && state.sheep[dog.target]?.state === 'out' && Math.hypot(state.sheep[dog.target].x - cx, state.sheep[dog.target].y - cy) > flock.spread + 4
     let wolfId = -1
