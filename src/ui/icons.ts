@@ -1,0 +1,39 @@
+/** Inline SVG icons (no icon font, no download). Each fills its box; colours come from the icon itself or currentColor. */
+const svg = (body: string, view = '0 0 48 48') => `<svg viewBox="${view}" aria-hidden="true" focusable="false">${body}</svg>`
+
+export const ICONS = {
+  sheep: svg(
+    '<g fill="#f6f1e4" stroke="#3b2c20" stroke-width="2.5"><circle cx="16" cy="24" r="8"/><circle cx="24" cy="19" r="9"/><circle cx="32" cy="24" r="8"/><circle cx="24" cy="28" r="9"/></g><path d="M14 34v7M30 34v7" stroke="#3b2c20" stroke-width="3" stroke-linecap="round"/><ellipse cx="39" cy="21" rx="6" ry="5" fill="#3b2c20"/>',
+  ),
+  sheepLost: svg(
+    '<g fill="#c9c2b5" stroke="#6b6157" stroke-width="2.5"><circle cx="16" cy="24" r="8"/><circle cx="24" cy="19" r="9"/><circle cx="32" cy="24" r="8"/><circle cx="24" cy="28" r="9"/></g><path d="M14 34v7M30 34v7" stroke="#6b6157" stroke-width="3" stroke-linecap="round"/><ellipse cx="39" cy="21" rx="6" ry="5" fill="#6b6157"/>',
+  ),
+  coin: svg('<circle cx="24" cy="24" r="18" fill="#f2b62c" stroke="#9a6512" stroke-width="3"/><circle cx="24" cy="24" r="11" fill="none" stroke="#fff0b8" stroke-width="3"/>'),
+  wool: svg('<g fill="#fbf7ec" stroke="#3b2c20" stroke-width="2.5"><circle cx="16" cy="26" r="9"/><circle cx="26" cy="18" r="10"/><circle cx="33" cy="28" r="9"/><circle cx="22" cy="31" r="8"/></g>'),
+  sun: svg('<circle cx="24" cy="24" r="10" fill="#ffd25e" stroke="#b9741a" stroke-width="2.5"/><g stroke="#b9741a" stroke-width="3" stroke-linecap="round"><path d="M24 4v6M24 38v6M4 24h6M38 24h6M10 10l4 4M34 34l4 4M10 38l4-4M34 14l4-4"/></g>'),
+  whistle: svg('<path d="M8 20h20a10 10 0 1 1-10 10H8z" fill="#fff5dc" stroke="#3b2c20" stroke-width="3" stroke-linejoin="round"/><circle cx="28" cy="30" r="4" fill="#3b2c20"/><path d="M34 10l4-5M40 15l5-2M38 22h6" stroke="#fff5dc" stroke-width="3" stroke-linecap="round"/>'),
+  pause: svg('<rect x="13" y="11" width="8" height="26" rx="2" fill="currentColor"/><rect x="27" y="11" width="8" height="26" rx="2" fill="currentColor"/>'),
+  play: svg('<path d="M15 9l24 15-24 15z" fill="currentColor"/>'),
+  restart: svg('<path d="M37 24a13 13 0 1 1-4-9.4" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><path d="M36 6v11H25" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>'),
+  soundOn: svg('<path d="M8 19h8l10-8v26l-10-8H8z" fill="currentColor"/><path d="M32 17a9 9 0 0 1 0 14M36 12a15 15 0 0 1 0 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>'),
+  soundOff: svg('<path d="M8 19h8l10-8v26l-10-8H8z" fill="currentColor"/><path d="M33 19l10 10M43 19L33 29" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>'),
+  fence: svg('<g fill="#c88b4f" stroke="#5e3b1c" stroke-width="2.5"><path d="M8 14l4-5 4 5v26H8zM20 14l4-5 4 5v26h-8zM32 14l4-5 4 5v26h-8z"/><rect x="5" y="19" width="38" height="5"/><rect x="5" y="30" width="38" height="5"/></g>'),
+  dog: svg('<path d="M9 30h22l4-10 6 1 3 5-5 3-2 9H11l-3-3z" fill="#2a2420"/><path d="M14 31h12v6H14z" fill="#f1ece2"/><path d="M35 20l2-6 3 7z" fill="#2a2420"/><path d="M9 31l-5-6" stroke="#2a2420" stroke-width="4" stroke-linecap="round"/><path d="M12 38v5M30 38v5" stroke="#2a2420" stroke-width="4" stroke-linecap="round"/>'),
+  shears: svg('<g fill="none" stroke="#3b2c20" stroke-width="3"><circle cx="14" cy="36" r="6" fill="#d04a32"/><circle cx="30" cy="38" r="6" fill="#d04a32"/></g><path d="M18 31L38 8M26 33L34 9" stroke="#8c96a3" stroke-width="5" stroke-linecap="round"/>'),
+  eyes: svg('<rect x="2" y="8" width="44" height="32" rx="16" fill="#2b2f45"/><ellipse cx="16" cy="24" rx="6" ry="4" fill="#ffd54a"/><ellipse cx="32" cy="24" rx="6" ry="4" fill="#ffd54a"/><circle cx="16" cy="24" r="1.8" fill="#2b2f45"/><circle cx="32" cy="24" r="1.8" fill="#2b2f45"/>'),
+  lantern: svg('<path d="M18 12h12l3 6v16l-3 6H18l-3-6V18z" fill="#ffcf6a" stroke="#5e3b1c" stroke-width="3" stroke-linejoin="round"/><path d="M20 6h8v6h-8z" fill="#5e3b1c"/><circle cx="24" cy="26" r="5" fill="#fff4cf"/>'),
+  star: svg('<path d="M24 5l5.6 12.2 13.3 1.5-9.9 9 2.8 13.1L24 34.2l-11.8 6.6L15 27.7l-9.9-9 13.3-1.5z" fill="currentColor" stroke="#7a4b10" stroke-width="2.5" stroke-linejoin="round"/>'),
+  hut: svg('<path d="M6 24L24 8l18 16" fill="#6e4a2a" stroke="#3b2c20" stroke-width="3" stroke-linejoin="round"/><path d="M11 22h26v18H11z" fill="#c88b4f" stroke="#3b2c20" stroke-width="3"/><path d="M21 30h6v10h-6z" fill="#5e3b1c"/>'),
+  check: svg('<path d="M10 25l9 9 19-20" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>'),
+  hand: svg('<path d="M20 44c-5-4-9-10-11-14-1-3 2-5 4-3l5 5V10a3 3 0 0 1 6 0v12-3a3 3 0 0 1 6 0v3-1a3 3 0 0 1 6 0v3a3 3 0 0 1 6 0v9c0 6-3 10-7 11z" fill="#fff8ea" stroke="#3b2c20" stroke-width="2.5" stroke-linejoin="round"/>'),
+  arrow: svg('<path d="M24 6l14 18h-8v18H18V24h-8z" fill="currentColor"/>'),
+} as const
+
+export type IconName = keyof typeof ICONS
+
+export function icon(name: IconName, className = 'icon'): HTMLSpanElement {
+  const span = document.createElement('span')
+  span.className = className
+  span.innerHTML = ICONS[name]
+  return span
+}

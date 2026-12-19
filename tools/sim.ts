@@ -1,0 +1,37 @@
+// Plays days with the simple one-thumb bot on the pure logic and prints the kill-criteria numbers.
+// Usage: node tools/sim.ts [runs] [careful|naive|greedy] [margin seconds]
+import { thumbInput, createThumbBot, type BotStyle } from '../src/game/logic/bot.ts'
+import { UPGRADES } from '../src/game/logic/config.ts'
+import { advance, createDay, type DayResult } from '../src/game/logic/day.ts'
+import { NEW_PROGRESS, buyUpgrade, completeDay, type Progress } from '../src/game/logic/economy.ts'
+
+const runs = Number(process.argv[2] ?? 30)
+const style = (process.argv[3] ?? 'careful') as BotStyle
+
+function playDay(progress: Progress, seed: number): DayResult {
+  const state = createDay({ day: progress.day, seed, upgrades: progress.upgrades })
+  const bot = createThumbBot(seed, style, process.argv[4] === undefined ? undefined : Number(process.argv[4]))
+  while (!state.result) advance(state, 1 / 30, (s) => thumbInput(bot, s))
+  return state.result
+}
+
+const perDay: { home: number; total: number; wool: number; coins: number; chased: number; ran: number; time: number }[][] = [[], [], []]
+for (let r = 0; r < runs; r++) {
+  let progress = NEW_PROGRESS
+  for (let d = 0; d < 3; d++) {
+    const seed = 1000 + r * 7 + d
+    const result = playDay(progress, seed)
+    const done = completeDay(progress, result)
+    perDay[d].push({ home: result.home, total: result.total, wool: result.wool, coins: done.earned, chased: result.chased, ran: result.ranAway, time: 0 })
+    progress = done.progress
+    // Buy the cheapest affordable upgrades, like a player would after a good day.
+    for (const u of UPGRADES) progress = buyUpgrade(progress, u.id) ?? progress
+  }
+}
+for (let d = 0; d < 3; d++) {
+  const rows = perDay[d]
+  const share = rows.map((r) => r.home / r.total).sort((a, b) => a - b)
+  const mean = (f: (r: (typeof rows)[0]) => number) => (rows.reduce((a, r) => a + f(r), 0) / rows.length).toFixed(1)
+  const passing = share.filter((s) => s >= 0.8).length
+  console.log(`day ${d + 1}: home ${(share.reduce((a, b) => a + b, 0) / share.length * 100).toFixed(0)}% mean, ${(share[Math.floor(share.length / 2)] * 100).toFixed(0)}% median, min ${(share[0] * 100).toFixed(0)}%, ≥80% in ${passing}/${rows.length}; chased ${mean((r) => r.chased)}, left out ${mean((r) => r.ran)}, wool ${mean((r) => r.wool)}, coins ${mean((r) => r.coins)}`)
+}
