@@ -1,12 +1,32 @@
 # Status: Homeward Flock prototype
 
-Updated 2026-12-19 (tuning round 1 on branch `prototype`).
+Updated 2026-12-19 (rework round v2 on branch `prototype-v2`, after Petr played round 1).
 
 - **Goal:** a 2–3 day prototype of one day on the pasture, to decide go/kill against the critic's conditions in /home/claude/research/pastyr-posudek.md (section B.6, point 7).
-- **Repo:** local only, /home/claude/homeward-flock. `main` holds the initial commit; the prototype is on branch `prototype`. No remote, no push, no deploy.
+- **Repo:** local only, /home/claude/homeward-flock. `main` holds the initial commit; round 1 is on `prototype`, the v2 rework on `prototype-v2`. No remote, no push, no deploy.
 - **Run:** `npm run dev`, then open the printed URL. `?lang=cs|en`, `?sheep=40` (flock size override), `?test` (hooks for tools), `?manual` (stepped clock for captures).
 
-## Done
+## Rework v2 (Petr's feedback on round 1)
+
+Petr: the art was not good enough (sheep, dogs, wolves), the shepherd slid instead of walking, he wanted a crook-and-run-off animation for wolves, tap-to-move controls and wolves marked red.
+
+- **Art.** All figures rebuilt procedurally (`render3d/models.ts`, `render3d/rigs.ts`): toon shading in four soft bands plus a rim light. Sheep are clusters of wool puffs with a dark face, big eyes, droopy pink-lined ears; the fleece grows from a lean, beige shorn sheep to a big white ball. The shepherd is a jointed figure (valašský hat with a red band and feather, sheepskin vest, wool cloak, crook) with a walk cycle (knees, arm swing, bob, lean into turns), an idle (breathing, looking round) and smooth turning. The border collie trots, gallops, sits when idle and snaps its head up when barking (sound arcs). Wolves are long-snouted, grey, with narrow amber eyes; they stalk head-low, stand dazed when hit and flee with the tail tucked. Every wolf has a pulsing red rim light, a red ground ring and a red glow; HUD wolf markers are red.
+- **Scenery.** Gradient sky dome, world-space mottled turf (no more tile squares), 3D flower clumps on the flower meadows (they shrink as grazed), grass clumps and single flowers on the plain pasture, mossy rounded rocks, spruces with beeches and bushes along the edge, a log salaš with a shingle roof, chimney smoke and a window that lights at dusk, split-rail fences. Dusk light is less pink.
+- **Controls.** Tap the shepherd to select him (gold ring); tap the ground and he walks there round rocks and fences (A* on a 1 m grid, string-pulled), with a ghost figure and a ring at the destination and dots along the path. A direct tap on the ground works too; hold or drag on the ground is the quick move; a tap on the shepherd stops him. A tap on a wolf sends him running after it. The whistle stays a button; the dog is fully automatic.
+- **Wolf encounter.** Within 3.4 m the shepherd swings the crook (up, chop, recover), an impact star and a dust puff pop, the wolf yelps, stands dazed for a moment and runs off into the forest, tail down. The dog still chases wolves off with a bark.
+- **Economy.** Wool 4 coins per fleece (was 12), upgrades 150 / 260 / 400 (was 150 / 220 / 300): about one upgrade every second day.
+- **Camera.** Closer (34 m instead of 47 in portrait), centred on the shepherd.
+- **Tools.** `tools/capture/thumb-browser.ts` now plays with real taps (spot, wolf, self-tap to stop, whistle); `tools/capture/stage.ts` stages close-ups (grazing, selection, the crook bonk frame by frame, a line-up of all figures). New unit tests for paths, tap-to-move and the bonk; new e2e for select → target → walk and tap a wolf → crook.
+
+## Kill criteria, re-checked for v2 (2026-12-19)
+
+| | Result |
+|---|---|
+| (b) day 3 on 390×844, ≥ 80 % home | **Pass.** Real game, production build, 390×844 at DPR 2, real touch taps from the careful bot (`tools/capture/thumb-browser.ts`, stepped clock, taps off screen go to the screen edge in that direction): day 1 19/20 (95 %), day 2 25/26 (96 %), day 3 32/32 (100 %), about 125 taps per day. Logic only, 30 runs × 3 days (`npm run sim -- 30 <style>`), day 3: careful 99 % mean (min 97 %), naive 94 % (min 84 %, all ≥ 80 %), greedy 99 %, safe 100 %. |
+| (c) 60 fps with 40 sheep | **CPU case holds; triangles went up.** `tools/capture/perf.ts` (40 sheep, 3 wolves, dusk, phone 390×844): game JS 0.76 ms per frame (logic 0.22, scene update 0.36, HUD 0.17), 3.1 ms at 4× CPU throttle; 34 draw calls. The new art costs about 270 k triangles per frame (round 1: 61 k), mostly the wool puffs (≈ 1.4 k per sheep), sheep heads, trees and flower clumps; fine for a mid-range GPU, but the first thing to cut if a real phone struggles (LOD for far sheep, fewer decor clumps). Still no GPU or real device here, so fps is not measured. |
+| (a) the first minute is fun | **Needs Petr again.** |
+
+## Done (round 1)
 
 - One valley, days 1–3 (20 → 26 → 32 sheep with lambs overnight; 1 → 2 → 3 wolves; the flower meadow moves farther from the pen and closer to the forest). Day 4+ repeats day 3.
 - Flock: boids (separation, cohesion, alignment) plus following the shepherd with a leash and hysteresis, a bell ewe the others drift after, stragglers greedy for grass, scattered tufts that pull single sheep off the line. Sheep grow wool while grazing (wool ∝ quality², so far meadows pay), and get visibly fatter.
@@ -38,8 +58,8 @@ Updated 2026-12-19 (tuning round 1 on branch `prototype`).
 
 ## Open (in priority order)
 
-1. Done in tuning round 1 (see above): wolf threat, milder night, alpine meadow. Still to check by hand: whether the red-ring rescue reads clearly on a phone.
-2. Prices: with the alpine meadow coins come too fast for the 150/220/300 upgrades.
-3. Human playtest on a mid Android phone: first-minute fun, the one-thumb feel, real fps.
-4. Not in the prototype: CrazyGames/Poki adapter, music, onboarding beyond the hand hint, economy simulation for 60 days, more valleys.
+1. Petr to play v2: the new look, tap-to-move (select → target, direct tap, hold-drag) and the crook bonk.
+2. Human playtest on a mid Android phone: first-minute fun, real fps with the ≈ 270 k-triangle scene.
+3. Sound is still synthesised placeholder (the bonk and yelp too); real samples before any portal build.
+4. Not in the prototype: CrazyGames/Poki adapter, music, onboarding beyond the hint, a 60-day economy simulation, more valleys.
 5. `?test` hooks also work in the production build; remove before any portal build.

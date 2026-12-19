@@ -32,9 +32,10 @@
   "upgrade.dog2.name": "Second dog",
   "upgrade.dog2.text": "Two dogs fetch strays and chase wolves.",
   "noWebgl": "This game needs WebGL. Try another browser.",
-  "hintDrag": "Hold and drag to walk",
-  "hintKeys": "WASD or arrows to walk, Space to whistle",
+  "hintKeys": "Click the shepherd, then where to go · WASD walk · Space whistle",
   "shepherd": "Shepherd",
   "sheepOut": "Sheep in the flock",
-  "sunArc": "Time of day"
+  "sunArc": "Time of day",
+  "hintTap": "Tap the shepherd, then tap where he should go",
+  "hintTarget": "Now tap where he should go"
 }

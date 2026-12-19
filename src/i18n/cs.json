@@ -32,9 +32,10 @@
   "upgrade.dog2.name": "Druhý pes",
   "upgrade.dog2.text": "Dva psi přihánějí zatoulané ovce a plaší vlky.",
   "noWebgl": "Hra potřebuje WebGL. Zkus jiný prohlížeč.",
-  "hintDrag": "Drž a táhni prstem",
-  "hintKeys": "WASD nebo šipky = chůze, mezerník = písknutí",
+  "hintKeys": "Klikni na pastýře a pak kam má jít · WASD chůze · mezerník písknutí",
   "shepherd": "Pastýř",
   "sheepOut": "Ovce ve stádě",
-  "sunArc": "Denní doba"
+  "sunArc": "Denní doba",
+  "hintTap": "Ťukni na pastýře a pak tam, kam má jít",
+  "hintTarget": "Teď ťukni, kam má jít"
 }

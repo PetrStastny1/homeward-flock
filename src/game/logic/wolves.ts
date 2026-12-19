@@ -36,7 +36,7 @@ function prizeDen(state: DayState, prize: Vec): Vec {
 }
 
 function spawn(state: DayState, den: Vec, events: DayEvent[]): void {
-  const wolf: Wolf = { id: state.wolves.length, x: den.x, y: den.y, vx: 0, vy: 0, heading: 0, state: 'warning', timer: WOLF_WARNING, den, target: -1 }
+  const wolf: Wolf = { id: state.wolves.length, x: den.x, y: den.y, vx: 0, vy: 0, heading: 0, state: 'warning', timer: WOLF_WARNING, den, target: -1, hit: 0 }
   state.wolves.push(wolf)
   events.push({ type: 'wolfWarn', wolf: wolf.id })
 }
@@ -60,6 +60,10 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
       case 'warning':
         // Eyes at the forest edge, facing the flock: the 3–4 s the player gets to react.
         wolf.heading = Math.atan2(state.flock.y - wolf.y, state.flock.x - wolf.x)
+        if (Math.hypot(wolf.x - state.shepherd.x, wolf.y - state.shepherd.y) < SHEPHERD_SCARE) {
+          bonk(state, wolf, events)
+          break
+        }
         wolf.timer -= dt
         if (wolf.timer <= 0) {
           wolf.state = 'stalking'
@@ -84,7 +88,8 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
         moveWolf(wolf, prey.x + prey.vx * lead, prey.y + prey.vy * lead, lunge ? WOLF_LUNGE_SPEED : WOLF_SPEED, dt)
         const shepherd = Math.hypot(wolf.x - state.shepherd.x, wolf.y - state.shepherd.y)
         const homeMeadow = fenced && Math.hypot(wolf.x - gateX, wolf.y - state.valley.gate.y) < HOME_MEADOW_RADIUS
-        if (shepherd < SHEPHERD_SCARE || homeMeadow) {
+        if (shepherd < SHEPHERD_SCARE) bonk(state, wolf, events)
+        else if (homeMeadow) {
           wolf.state = 'fleeing'
           events.push({ type: 'wolfScared', wolf: wolf.id })
         } else if (Math.hypot(prey.x - wolf.x, prey.y - wolf.y) < WOLF_CATCH) {
@@ -117,18 +122,35 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
           prey.state = 'out'
           prey.bolt = null
           prey.following = true
-          wolf.state = 'fleeing'
-          events.push({ type: 'wolfScared', wolf: wolf.id }, { type: 'rescued', sheep: prey.id })
+          events.push({ type: 'rescued', sheep: prey.id })
+          if (shepherdReach < RESCUE_REACH && Math.hypot(wolf.x - state.shepherd.x, wolf.y - state.shepherd.y) < RESCUE_REACH) bonk(state, wolf, events)
+          else {
+            wolf.state = 'fleeing'
+            events.push({ type: 'wolfScared', wolf: wolf.id })
+          }
         }
         break
       }
-      case 'fleeing':
-        moveWolf(wolf, wolf.den.x, wolf.den.y, WOLF_FLEE_SPEED, dt)
-        if (Math.hypot(wolf.den.x - wolf.x, wolf.den.y - wolf.y) < 1.5) {
+      case 'fleeing': {
+        if (wolf.hit > 0) {
+          // Hit by the crook: a moment dazed on the spot, then a dash straight away from the shepherd.
+          wolf.hit = Math.max(0, wolf.hit - dt)
+          if (wolf.hit > HIT_DASH) break
+          const ax = wolf.x - state.shepherd.x
+          const ay = wolf.y - state.shepherd.y
+          const ad = Math.hypot(ax, ay) || 1
+          moveWolf(wolf, wolf.x + (ax / ad) * 5, wolf.y + (ay / ad) * 5, WOLF_FLEE_SPEED * 1.4, dt)
+          break
+        }
+        // Into the trees, a few metres past the edge it came from.
+        const hide = hideout(state, wolf.den)
+        moveWolf(wolf, hide.x, hide.y, WOLF_FLEE_SPEED, dt)
+        if (Math.hypot(hide.x - wolf.x, hide.y - wolf.y) < 1.5) {
           wolf.state = 'waiting'
           wolf.timer = WOLF_REST
         }
         break
+      }
       case 'waiting':
         wolf.timer -= dt
         if (wolf.timer <= 0) {
@@ -142,6 +164,32 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
         break
     }
   }
+}
+
+/** The crook lands: the shepherd swings, the wolf yelps, is knocked back and runs for the forest. */
+function bonk(state: DayState, wolf: Wolf, events: DayEvent[]): void {
+  const sh = state.shepherd
+  sh.swing = SWING_SECONDS
+  sh.heading = Math.atan2(wolf.y - sh.y, wolf.x - sh.x)
+  if (sh.chase === wolf.id) {
+    sh.chase = -1
+    sh.dest = null
+    sh.path = []
+  }
+  wolf.state = 'fleeing'
+  wolf.hit = HIT_SECONDS
+  events.push({ type: 'bonk', wolf: wolf.id }, { type: 'wolfScared', wolf: wolf.id })
+}
+
+const SWING_SECONDS = 0.55
+/** The wolf stands dazed for the first part of the hit (while the crook comes down), then dashes off. */
+const HIT_SECONDS = 0.7
+const HIT_DASH = 0.45
+
+function hideout(state: DayState, den: Vec): Vec {
+  if (den.x < FOREST_MARGIN + 2) return { x: den.x - 9, y: den.y }
+  if (den.x > state.valley.width - FOREST_MARGIN - 2) return { x: den.x + 9, y: den.y }
+  return { x: den.x, y: den.y - 9 }
 }
 
 /** The nearest sheep, favouring those on the outside of the flock and away from the shepherd's lantern. */

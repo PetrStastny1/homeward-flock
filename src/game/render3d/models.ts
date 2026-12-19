@@ -1,145 +1,466 @@
-import { BoxGeometry, ConeGeometry, CylinderGeometry, DodecahedronGeometry, IcosahedronGeometry, SphereGeometry, type BufferGeometry } from 'three'
-import { paintedGeometry } from './painted.ts'
+import {
+  BoxGeometry,
+  BufferGeometry,
+  CapsuleGeometry,
+  Color,
+  ConeGeometry,
+  CylinderGeometry,
+  ExtrudeGeometry,
+  IcosahedronGeometry,
+  Shape,
+  SphereGeometry,
+  TorusGeometry,
+  Vector2,
+} from 'three'
+import { paintedGeometry, type PaintedPart } from './painted.ts'
 
 /**
- * Low-poly figures, each one merged geometry with vertex colours (one draw call). Sizes in metres; the
- * figure stands on y = 0 and faces +x, which the scene turns to the body's heading.
+ * Stylised figures, built from smooth primitives and painted with vertex colours (one geometry per moving
+ * part, so one draw call each). Sizes in metres; figures stand on y = 0 and face +x, which the scene turns to
+ * the body's heading. Proportions are chunky and soft (casual-3D look), colours warm, never neon.
  */
 
 export const PALETTE = {
-  fleece: '#f4efe2',
-  fleeceShade: '#e2dccb',
-  sheepFace: '#3b332d',
-  legs: '#4a3f37',
-  bell: '#e0a93a',
-  coat: '#7a5532',
-  shirt: '#efe6d2',
-  skin: '#e2b48d',
-  hat: '#2a2522',
-  hatBand: '#b8402e',
-  staff: '#8a6a45',
-  dogDark: '#26221f',
-  dogLight: '#f1ece2',
-  wolf: '#7d8494',
-  wolfDark: '#565c6b',
-  wood: '#9a6a3d',
-  woodDark: '#6e4a2a',
-  roof: '#5b4636',
-  stone: '#a9a59c',
-  spruce: '#2f6b4a',
-  spruceLight: '#3f805a',
-  trunk: '#5a3e2a',
+  fleece: '#fbf7ee',
+  fleeceShade: '#efe6d4',
+  sheepFace: '#3d3431',
+  sheepEarIn: '#e7a7a0',
+  hoof: '#2f2826',
+  eyeWhite: '#ffffff',
+  pupil: '#161211',
+  bell: '#e7b142',
+  skin: '#e9b993',
+  skinShade: '#d39d78',
+  shirt: '#f2ead8',
+  vest: '#8a5a33',
+  vestTrim: '#f3ead6',
+  cloak: '#55613f',
+  trousers: '#e9dfc9',
+  boots: '#3b2a20',
+  belt: '#4a2f1f',
+  brass: '#e2b04a',
+  hat: '#26211f',
+  hatBand: '#c2452f',
+  moustache: '#5a3b25',
+  staff: '#93673d',
+  collieBlack: '#1f1d22',
+  collieWhite: '#f6f1e7',
+  collieTan: '#b9783f',
+  nose: '#141214',
+  wolf: '#727986',
+  wolfDark: '#4a4f5b',
+  wolfLight: '#c7cad1',
+  wolfEye: '#ffc93a',
+  log: '#9c6a3e',
+  logDark: '#74492a',
+  shingle: '#6e5442',
+  shingleDark: '#56402f',
+  stone: '#a6a29a',
+  stoneDark: '#8a867f',
+  moss: '#8aa25c',
+  spruce: '#2f6b4b',
+  spruceLight: '#3e8259',
+  beech: '#5f9a46',
+  beechLight: '#78b153',
+  trunk: '#6a4a33',
+  windowGlow: '#ffd48a',
 } as const
 
-/** The fleece: a soft low-poly ball, scaled per sheep by its wool. */
+const sphere = (detail = 12) => new SphereGeometry(1, detail, Math.max(6, Math.round(detail * 0.75)))
+
+// ---------------------------------------------------------------- sheep
+
+/** The fleece: a cluster of soft wool puffs round an oval body. Unit size: about 1.5 m nose to tail. */
 export function fleeceGeometry(): BufferGeometry {
-  return paintedGeometry([{ geometry: new IcosahedronGeometry(1, 1), colour: PALETTE.fleece }])
+  const puffs: [number, number, number, number][] = [
+    [0, 0, 0, 0.5],
+    [-0.32, 0.3, 0, 0.32],
+    [0.02, 0.36, 0, 0.34],
+    [0.32, 0.29, 0, 0.3],
+    [-0.36, 0.08, 0.3, 0.3],
+    [0, 0.1, 0.34, 0.32],
+    [0.33, 0.08, 0.28, 0.29],
+    [-0.36, 0.08, -0.3, 0.3],
+    [0, 0.1, -0.34, 0.32],
+    [0.33, 0.08, -0.28, 0.29],
+    [-0.56, 0.06, 0, 0.3],
+    [0.5, 0.06, 0, 0.29],
+    [-0.18, 0.24, 0.22, 0.26],
+    [0.18, 0.24, -0.22, 0.26],
+    [-0.18, 0.24, -0.22, 0.25],
+    [0.18, 0.24, 0.22, 0.25],
+    // Tail.
+    [-0.78, 0.14, 0, 0.13],
+  ]
+  return paintedGeometry(
+    puffs.map(([x, y, z, r], i) => ({
+      geometry: i === 0 ? sphere(10) : sphere(8),
+      colour: i % 3 === 1 ? PALETTE.fleeceShade : PALETTE.fleece,
+      at: [x, y, z],
+      scale: i === 0 ? [r * 1.45, r * 0.95, r * 1.05] : [r, r, r],
+    })),
+  )
 }
 
+/** Head on a short neck; pivot at the neck, looking along +x. Dark face, wool cap, big bright eyes. */
 export function sheepHeadGeometry(): BufferGeometry {
-  return paintedGeometry([
-    { geometry: new SphereGeometry(1, 7, 5), colour: PALETTE.sheepFace, scale: [0.42, 0.32, 0.27] },
-    // Ears.
-    { geometry: new BoxGeometry(0.08, 0.05, 0.22), colour: PALETTE.sheepFace, at: [-0.05, 0.12, 0.26], rotate: [0.5, 0, 0] },
-    { geometry: new BoxGeometry(0.08, 0.05, 0.22), colour: PALETTE.sheepFace, at: [-0.05, 0.12, -0.26], rotate: [-0.5, 0, 0] },
-    // A tuft of wool on top.
-    { geometry: new IcosahedronGeometry(0.17, 0), colour: PALETTE.fleeceShade, at: [-0.12, 0.22, 0] },
-  ])
+  const parts: PaintedPart[] = [
+    { geometry: sphere(8), colour: PALETTE.sheepFace, at: [0.2, 0, 0], scale: [0.27, 0.2, 0.18], rotate: [0, 0, -0.35] },
+    { geometry: sphere(6), colour: PALETTE.sheepFace, at: [0.38, -0.09, 0], scale: [0.13, 0.11, 0.12] },
+    { geometry: sphere(5), colour: '#2a2220', at: [0.49, -0.08, 0], scale: [0.03, 0.03, 0.05] },
+    // Wool cap.
+    { geometry: sphere(6), colour: PALETTE.fleece, at: [0.08, 0.17, 0], scale: [0.16, 0.12, 0.15] },
+    { geometry: sphere(5), colour: PALETTE.fleeceShade, at: [0.02, 0.13, 0.11], scale: [0.11, 0.1, 0.1] },
+    { geometry: sphere(5), colour: PALETTE.fleeceShade, at: [0.02, 0.13, -0.11], scale: [0.11, 0.1, 0.1] },
+    { geometry: sphere(5), colour: PALETTE.fleece, at: [0.18, 0.16, 0], scale: [0.09, 0.08, 0.09] },
+  ]
+  for (const side of [1, -1]) {
+    // Droopy ears with a pink inside.
+    parts.push({ geometry: sphere(5), colour: PALETTE.sheepFace, at: [0.06, 0.06, side * 0.24], scale: [0.07, 0.035, 0.16], rotate: [side * 0.5, 0, 0] })
+    parts.push({ geometry: sphere(5), colour: PALETTE.sheepEarIn, at: [0.075, 0.075, side * 0.25], scale: [0.045, 0.02, 0.11], rotate: [side * 0.5, 0, 0] })
+    // Eyes: white, a big pupil, a catch-light.
+    parts.push({ geometry: sphere(5), colour: PALETTE.eyeWhite, at: [0.3, 0.06, side * 0.11], scale: [0.055, 0.06, 0.055] })
+    parts.push({ geometry: sphere(5), colour: PALETTE.pupil, at: [0.335, 0.058, side * 0.125], scale: [0.033, 0.042, 0.033] })
+    parts.push({ geometry: sphere(4), colour: PALETTE.eyeWhite, at: [0.36, 0.08, side * 0.125], scale: [0.012, 0.012, 0.012] })
+  }
+  return paintedGeometry(parts)
 }
 
+/** A leg hanging from the hip (y = 0) to the ground (y = -1); scaled to the hip height. */
 export function legGeometry(): BufferGeometry {
-  // Pivot at the hip: the leg hangs down from y = 0.
-  return paintedGeometry([{ geometry: new CylinderGeometry(0.11, 0.08, 1, 5), colour: PALETTE.legs, at: [0, -0.5, 0] }])
+  return paintedGeometry([
+    { geometry: new CylinderGeometry(0.075, 0.06, 0.88, 7), colour: PALETTE.sheepFace, at: [0, -0.44, 0] },
+    { geometry: new CylinderGeometry(0.068, 0.075, 0.12, 7), colour: PALETTE.hoof, at: [0, -0.94, 0] },
+  ])
 }
 
 export function bellGeometry(): BufferGeometry {
-  return paintedGeometry([{ geometry: new ConeGeometry(0.13, 0.2, 7), colour: PALETTE.bell }])
-}
-
-export function shepherdGeometry(): BufferGeometry {
   return paintedGeometry([
-    // Legs and boots.
-    { geometry: new CylinderGeometry(0.13, 0.12, 0.8, 6), colour: '#4b3b2c', at: [0, 0.4, 0.16] },
-    { geometry: new CylinderGeometry(0.13, 0.12, 0.8, 6), colour: '#4b3b2c', at: [0, 0.4, -0.16] },
-    // Sheepskin coat (kožich) over a linen shirt.
-    { geometry: new CylinderGeometry(0.34, 0.46, 0.95, 8), colour: PALETTE.coat, at: [0, 1.2, 0] },
-    { geometry: new CylinderGeometry(0.22, 0.3, 0.22, 8), colour: PALETTE.shirt, at: [0, 1.72, 0] },
-    { geometry: new SphereGeometry(0.23, 8, 6), colour: PALETTE.skin, at: [0, 1.98, 0] },
-    // Broad black hat with a red band (valašský klobouk).
-    { geometry: new CylinderGeometry(0.42, 0.42, 0.05, 12), colour: PALETTE.hat, at: [0, 2.14, 0] },
-    { geometry: new CylinderGeometry(0.2, 0.23, 0.2, 10), colour: PALETTE.hat, at: [0, 2.25, 0] },
-    { geometry: new CylinderGeometry(0.235, 0.235, 0.06, 10), colour: PALETTE.hatBand, at: [0, 2.19, 0] },
-    // Arm and the long shepherd's staff (valaška) held forward.
-    { geometry: new CylinderGeometry(0.09, 0.09, 0.7, 5), colour: PALETTE.coat, at: [0.18, 1.35, 0.4], rotate: [0, 0, -0.6] },
-    { geometry: new CylinderGeometry(0.04, 0.04, 2.5, 5), colour: PALETTE.staff, at: [0.45, 1.15, 0.48] },
-    { geometry: new BoxGeometry(0.22, 0.08, 0.05), colour: '#cfcfcf', at: [0.52, 2.4, 0.48] },
+    { geometry: new ConeGeometry(0.12, 0.18, 10), colour: PALETTE.bell },
+    { geometry: new TorusGeometry(0.1, 0.02, 5, 12), colour: PALETTE.hatBand, at: [0, 0.12, 0], rotate: [Math.PI / 2, 0, 0] },
   ])
 }
 
-export function dogGeometry(): BufferGeometry {
-  return paintedGeometry([
-    { geometry: new BoxGeometry(0.9, 0.36, 0.34), colour: PALETTE.dogDark, at: [0, 0.6, 0] },
-    { geometry: new BoxGeometry(0.4, 0.3, 0.3), colour: PALETTE.dogLight, at: [0.32, 0.56, 0] },
-    { geometry: new BoxGeometry(0.34, 0.3, 0.28), colour: PALETTE.dogDark, at: [0.6, 0.86, 0] },
-    { geometry: new BoxGeometry(0.2, 0.14, 0.16), colour: PALETTE.dogLight, at: [0.8, 0.8, 0] },
-    { geometry: new ConeGeometry(0.07, 0.16, 4), colour: PALETTE.dogDark, at: [0.55, 1.07, 0.09] },
-    { geometry: new ConeGeometry(0.07, 0.16, 4), colour: PALETTE.dogDark, at: [0.55, 1.07, -0.09] },
-    { geometry: new BoxGeometry(0.1, 0.44, 0.1), colour: PALETTE.dogDark, at: [0.3, 0.22, 0.11] },
-    { geometry: new BoxGeometry(0.1, 0.44, 0.1), colour: PALETTE.dogLight, at: [0.3, 0.22, -0.11] },
-    { geometry: new BoxGeometry(0.1, 0.44, 0.1), colour: PALETTE.dogDark, at: [-0.32, 0.22, 0.11] },
-    { geometry: new BoxGeometry(0.1, 0.44, 0.1), colour: PALETTE.dogLight, at: [-0.32, 0.22, -0.11] },
-    { geometry: new BoxGeometry(0.42, 0.09, 0.09), colour: PALETTE.dogLight, at: [-0.6, 0.72, 0], rotate: [0, 0, 0.5] },
-  ])
+// ---------------------------------------------------------------- shepherd (rig parts)
+
+export interface ShepherdParts {
+  pelvis: BufferGeometry
+  torso: BufferGeometry
+  cloak: BufferGeometry
+  head: BufferGeometry
+  thigh: BufferGeometry
+  shin: BufferGeometry
+  upperArm: BufferGeometry
+  forearm: BufferGeometry
+  crook: BufferGeometry
 }
 
-/** Stylised wolf: a grey silhouette, no teeth. The eyes are separate glowing sprites. */
-export function wolfGeometry(): BufferGeometry {
-  return paintedGeometry([
-    { geometry: new BoxGeometry(1.25, 0.46, 0.42), colour: PALETTE.wolf, at: [0, 0.78, 0] },
-    { geometry: new BoxGeometry(0.5, 0.52, 0.46), colour: PALETTE.wolfDark, at: [0.42, 0.86, 0] },
-    { geometry: new BoxGeometry(0.4, 0.34, 0.32), colour: PALETTE.wolf, at: [0.8, 1.06, 0] },
-    { geometry: new ConeGeometry(0.13, 0.4, 4), colour: PALETTE.wolfDark, at: [1.07, 1.0, 0], rotate: [0, 0, -Math.PI / 2] },
-    { geometry: new ConeGeometry(0.09, 0.24, 4), colour: PALETTE.wolfDark, at: [0.72, 1.32, 0.1] },
-    { geometry: new ConeGeometry(0.09, 0.24, 4), colour: PALETTE.wolfDark, at: [0.72, 1.32, -0.1] },
-    { geometry: new BoxGeometry(0.12, 0.6, 0.12), colour: PALETTE.wolfDark, at: [0.42, 0.3, 0.14] },
-    { geometry: new BoxGeometry(0.12, 0.6, 0.12), colour: PALETTE.wolfDark, at: [0.42, 0.3, -0.14] },
-    { geometry: new BoxGeometry(0.12, 0.6, 0.12), colour: PALETTE.wolfDark, at: [-0.45, 0.3, 0.14] },
-    { geometry: new BoxGeometry(0.12, 0.6, 0.12), colour: PALETTE.wolfDark, at: [-0.45, 0.3, -0.14] },
-    { geometry: new ConeGeometry(0.12, 0.7, 5), colour: PALETTE.wolf, at: [-0.85, 0.7, 0], rotate: [0, 0, 1.9] },
-  ])
+export function shepherdParts(): ShepherdParts {
+  return {
+    pelvis: paintedGeometry([
+      { geometry: sphere(10), colour: PALETTE.trousers, at: [0, -0.02, 0], scale: [0.2, 0.14, 0.25] },
+      { geometry: new CylinderGeometry(0.255, 0.255, 0.1, 14), colour: PALETTE.belt, at: [0, 0.08, 0] },
+      { geometry: new BoxGeometry(0.06, 0.09, 0.12), colour: PALETTE.brass, at: [0.245, 0.08, 0] },
+    ]),
+    // From the waist (y = 0) up to the shoulders (y ≈ 0.58): linen shirt under a sheepskin vest.
+    torso: paintedGeometry([
+      { geometry: new CylinderGeometry(0.25, 0.24, 0.56, 14), colour: PALETTE.shirt, at: [0, 0.3, 0], scale: [0.85, 1, 1] },
+      { geometry: sphere(12), colour: PALETTE.shirt, at: [0, 0.56, 0], scale: [0.22, 0.1, 0.29] },
+      { geometry: new CylinderGeometry(0.255, 0.26, 0.5, 14, 1, true, Math.PI * 0.62, Math.PI * 1.76), colour: PALETTE.vest, at: [0, 0.3, 0], scale: [0.88, 1, 1.03] },
+      { geometry: new TorusGeometry(0.235, 0.045, 6, 18), colour: PALETTE.vestTrim, at: [0, 0.06, 0], rotate: [Math.PI / 2, 0, 0], scale: [0.88, 1.04, 1] },
+      // Fleece collar.
+      { geometry: new TorusGeometry(0.15, 0.05, 6, 16), colour: PALETTE.vestTrim, at: [0, 0.6, 0], rotate: [Math.PI / 2, 0, 0] },
+    ]),
+    // Wool cloak from the shoulders down the back to the knees; drawn double-sided.
+    cloak: paintedGeometry([
+      { geometry: new CylinderGeometry(0.25, 0.4, 0.95, 18, 3, true, Math.PI * 0.85, Math.PI * 1.3), colour: PALETTE.cloak, at: [-0.02, -0.45, 0] },
+      { geometry: new TorusGeometry(0.2, 0.055, 6, 16, Math.PI * 1.2), colour: PALETTE.cloak, at: [-0.02, 0.02, 0], rotate: [Math.PI / 2, 0, Math.PI * 0.4] },
+    ]),
+    // Neck pivot at y = 0. Broad black valašský hat with a red band.
+    head: paintedGeometry([
+      { geometry: new CylinderGeometry(0.07, 0.08, 0.1, 10), colour: PALETTE.skinShade, at: [0, 0.03, 0] },
+      { geometry: sphere(14), colour: PALETTE.skin, at: [0.01, 0.2, 0], scale: [0.16, 0.18, 0.155] },
+      { geometry: sphere(8), colour: PALETTE.skinShade, at: [0.165, 0.18, 0], scale: [0.04, 0.05, 0.04] },
+      { geometry: sphere(8), colour: PALETTE.moustache, at: [0.145, 0.12, 0], scale: [0.04, 0.03, 0.11], rotate: [0, 0, 0.2] },
+      { geometry: sphere(6), colour: PALETTE.pupil, at: [0.145, 0.24, 0.06], scale: [0.018, 0.024, 0.018] },
+      { geometry: sphere(6), colour: PALETTE.pupil, at: [0.145, 0.24, -0.06], scale: [0.018, 0.024, 0.018] },
+      { geometry: sphere(8), colour: PALETTE.skinShade, at: [0, 0.2, 0.15], scale: [0.035, 0.05, 0.03] },
+      { geometry: sphere(8), colour: PALETTE.skinShade, at: [0, 0.2, -0.15], scale: [0.035, 0.05, 0.03] },
+      // Hair at the back.
+      { geometry: sphere(10), colour: PALETTE.moustache, at: [-0.05, 0.2, 0], scale: [0.13, 0.13, 0.15] },
+      { geometry: new CylinderGeometry(0.36, 0.36, 0.035, 24), colour: PALETTE.hat, at: [0, 0.33, 0] },
+      { geometry: new CylinderGeometry(0.165, 0.185, 0.17, 18), colour: PALETTE.hat, at: [0, 0.42, 0] },
+      { geometry: new CylinderGeometry(0.188, 0.188, 0.05, 18), colour: PALETTE.hatBand, at: [0, 0.37, 0] },
+      { geometry: sphere(8), colour: '#f0e2c0', at: [-0.06, 0.43, 0.17], scale: [0.03, 0.12, 0.02], rotate: [0.3, 0, -0.4] },
+    ]),
+    // Hip pivot at y = 0, knee at y = -0.46.
+    thigh: paintedGeometry([{ geometry: new CapsuleGeometry(0.1, 0.34, 4, 10), colour: PALETTE.trousers, at: [0, -0.23, 0] }]),
+    shin: paintedGeometry([
+      { geometry: new CapsuleGeometry(0.085, 0.24, 4, 10), colour: PALETTE.trousers, at: [0, -0.16, 0] },
+      { geometry: new CylinderGeometry(0.1, 0.1, 0.2, 12), colour: PALETTE.boots, at: [0, -0.36, 0] },
+      { geometry: sphere(10), colour: PALETTE.boots, at: [0.07, -0.43, 0], scale: [0.16, 0.07, 0.1] },
+    ]),
+    // Shoulder pivot at y = 0, elbow at y = -0.3.
+    upperArm: paintedGeometry([{ geometry: new CapsuleGeometry(0.075, 0.22, 4, 10), colour: PALETTE.shirt, at: [0, -0.15, 0] }]),
+    forearm: paintedGeometry([
+      { geometry: new CapsuleGeometry(0.065, 0.18, 4, 10), colour: PALETTE.shirt, at: [0, -0.12, 0] },
+      { geometry: sphere(10), colour: PALETTE.skin, at: [0, -0.3, 0], scale: [0.075, 0.08, 0.07] },
+    ]),
+    // Held at the grip (y = 0): the staff runs down to the ground and up to the hook.
+    crook: paintedGeometry([
+      { geometry: new CylinderGeometry(0.028, 0.032, 1.95, 8), colour: PALETTE.staff, at: [0, 0.12, 0] },
+      { geometry: new TorusGeometry(0.11, 0.028, 6, 16, Math.PI * 1.25), colour: PALETTE.staff, at: [0.11, 1.09, 0], rotate: [0, 0, -0.1] },
+    ]),
+  }
+}
+
+// ---------------------------------------------------------------- dog and wolf (rig parts)
+
+export interface CanineParts {
+  body: BufferGeometry
+  head: BufferGeometry
+  tail: BufferGeometry
+  frontLeg: BufferGeometry
+  backLeg: BufferGeometry
+}
+
+/** Border collie: black saddle, white blaze, collar and socks, tan cheeks. Shoulder height about 0.55 m. */
+export function collieParts(): CanineParts {
+  const B = PALETTE.collieBlack
+  const W = PALETTE.collieWhite
+  return {
+    // Body pivot at the middle of the back (y = 0).
+    body: paintedGeometry([
+      { geometry: sphere(12), colour: B, scale: [0.42, 0.19, 0.18] },
+      { geometry: sphere(10), colour: W, at: [0.22, -0.06, 0], scale: [0.2, 0.15, 0.15] },
+      { geometry: sphere(10), colour: W, at: [0.03, -0.1, 0], scale: [0.26, 0.09, 0.13] },
+      // White ruff round the neck.
+      { geometry: sphere(12), colour: W, at: [0.32, 0.04, 0], scale: [0.13, 0.19, 0.19] },
+      { geometry: sphere(10), colour: B, at: [-0.28, 0.02, 0], scale: [0.18, 0.17, 0.17] },
+    ]),
+    // Neck pivot.
+    head: paintedGeometry([
+      { geometry: sphere(12), colour: B, at: [0.08, 0.08, 0], scale: [0.14, 0.13, 0.12] },
+      { geometry: sphere(10), colour: W, at: [0.21, 0.04, 0], scale: [0.13, 0.065, 0.075] },
+      { geometry: sphere(8), colour: W, at: [0.12, 0.15, 0], scale: [0.09, 0.03, 0.03] },
+      { geometry: sphere(8), colour: PALETTE.nose, at: [0.33, 0.06, 0], scale: [0.03, 0.026, 0.032] },
+      { geometry: sphere(8), colour: PALETTE.collieTan, at: [0.14, 0.04, 0.085], scale: [0.04, 0.035, 0.02] },
+      { geometry: sphere(8), colour: PALETTE.collieTan, at: [0.14, 0.04, -0.085], scale: [0.04, 0.035, 0.02] },
+      { geometry: sphere(6), colour: '#3a2414', at: [0.17, 0.11, 0.06], scale: [0.022, 0.024, 0.02] },
+      { geometry: sphere(6), colour: '#3a2414', at: [0.17, 0.11, -0.06], scale: [0.022, 0.024, 0.02] },
+      // Half-pricked ears, tips folding forward.
+      { geometry: new ConeGeometry(0.055, 0.13, 8), colour: B, at: [0.02, 0.24, 0.07], rotate: [0.35, 0, -0.35] },
+      { geometry: new ConeGeometry(0.055, 0.13, 8), colour: B, at: [0.02, 0.24, -0.07], rotate: [-0.35, 0, -0.35] },
+    ]),
+    // Tail root pivot; hangs back and down, feathered, white tip.
+    tail: paintedGeometry([
+      { geometry: sphere(10), colour: B, at: [-0.17, -0.05, 0], scale: [0.2, 0.06, 0.06], rotate: [0, 0, 0.35] },
+      { geometry: sphere(8), colour: W, at: [-0.36, -0.13, 0], scale: [0.07, 0.05, 0.05] },
+    ]),
+    // Hip and shoulder pivots at y = 0, paw at y ≈ -0.42.
+    frontLeg: paintedGeometry([
+      { geometry: new CapsuleGeometry(0.05, 0.22, 4, 8), colour: W, at: [0, -0.15, 0] },
+      { geometry: new CapsuleGeometry(0.04, 0.12, 4, 8), colour: W, at: [0, -0.34, 0] },
+    ]),
+    backLeg: paintedGeometry([
+      { geometry: new CapsuleGeometry(0.065, 0.18, 4, 8), colour: B, at: [-0.02, -0.12, 0] },
+      { geometry: new CapsuleGeometry(0.04, 0.14, 4, 8), colour: W, at: [0.01, -0.33, 0] },
+    ]),
+  }
+}
+
+/** Grey wolf: long legs, heavy ruff, pointed ears, bushy dark-tipped tail. No teeth, nothing gory. */
+export function wolfParts(): CanineParts {
+  const G = PALETTE.wolf
+  const D = PALETTE.wolfDark
+  const L = PALETTE.wolfLight
+  return {
+    body: paintedGeometry([
+      { geometry: sphere(12), colour: G, scale: [0.55, 0.22, 0.2] },
+      { geometry: sphere(12), colour: D, at: [-0.02, 0.1, 0], scale: [0.45, 0.12, 0.15] },
+      { geometry: sphere(10), colour: L, at: [0.05, -0.12, 0], scale: [0.4, 0.1, 0.15] },
+      // Ruff.
+      { geometry: sphere(12), colour: G, at: [0.38, 0.04, 0], scale: [0.2, 0.25, 0.24] },
+      { geometry: sphere(10), colour: L, at: [0.45, -0.07, 0], scale: [0.13, 0.15, 0.17] },
+      { geometry: sphere(10), colour: G, at: [-0.36, 0.02, 0], scale: [0.22, 0.2, 0.19] },
+    ]),
+    // Long wedge head: heavy brow, a long grey muzzle with a pale jaw, narrow amber eyes, ears laid a little back.
+    head: paintedGeometry([
+      { geometry: sphere(12), colour: G, at: [0.08, 0.06, 0], scale: [0.19, 0.14, 0.14] },
+      { geometry: sphere(10), colour: D, at: [0.06, 0.15, 0], scale: [0.15, 0.06, 0.11] },
+      { geometry: sphere(10), colour: G, at: [0.3, 0.02, 0], scale: [0.2, 0.075, 0.075], rotate: [0, 0, -0.1] },
+      { geometry: sphere(10), colour: L, at: [0.27, -0.045, 0], scale: [0.18, 0.045, 0.065], rotate: [0, 0, -0.08] },
+      { geometry: sphere(8), colour: PALETTE.nose, at: [0.49, 0.0, 0], scale: [0.04, 0.032, 0.04] },
+      { geometry: sphere(8), colour: L, at: [0.04, -0.04, 0.11], scale: [0.11, 0.08, 0.05] },
+      { geometry: sphere(8), colour: L, at: [0.04, -0.04, -0.11], scale: [0.11, 0.08, 0.05] },
+      { geometry: sphere(8), colour: PALETTE.wolfEye, at: [0.19, 0.1, 0.075], scale: [0.034, 0.014, 0.02], rotate: [0, 0, -0.35] },
+      { geometry: sphere(8), colour: PALETTE.wolfEye, at: [0.19, 0.1, -0.075], scale: [0.034, 0.014, 0.02], rotate: [0, 0, -0.35] },
+      { geometry: sphere(6), colour: '#1b1410', at: [0.205, 0.1, 0.083], scale: [0.012, 0.012, 0.01] },
+      { geometry: sphere(6), colour: '#1b1410', at: [0.205, 0.1, -0.083], scale: [0.012, 0.012, 0.01] },
+      { geometry: new ConeGeometry(0.06, 0.17, 6), colour: D, at: [-0.02, 0.24, 0.075], rotate: [0.2, 0, 0.35] },
+      { geometry: new ConeGeometry(0.06, 0.17, 6), colour: D, at: [-0.02, 0.24, -0.075], rotate: [-0.2, 0, 0.35] },
+    ]),
+    tail: paintedGeometry([
+      { geometry: sphere(10), colour: G, at: [-0.25, -0.04, 0], scale: [0.27, 0.09, 0.09], rotate: [0, 0, 0.2] },
+      { geometry: sphere(10), colour: D, at: [-0.5, -0.1, 0], scale: [0.1, 0.075, 0.075] },
+    ]),
+    frontLeg: paintedGeometry([
+      { geometry: new CapsuleGeometry(0.06, 0.3, 4, 8), colour: G, at: [0, -0.2, 0] },
+      { geometry: new CapsuleGeometry(0.045, 0.2, 4, 8), colour: L, at: [0, -0.47, 0] },
+    ]),
+    backLeg: paintedGeometry([
+      { geometry: new CapsuleGeometry(0.085, 0.24, 4, 8), colour: G, at: [-0.03, -0.16, 0] },
+      { geometry: new CapsuleGeometry(0.045, 0.22, 4, 8), colour: D, at: [0.02, -0.45, 0] },
+    ]),
+  }
+}
+
+// ---------------------------------------------------------------- scenery
+
+/** Gently noisy unit blob: rocks and bushes look hand-shaped instead of perfect. */
+function lumpy(detail: number, amount: number, seed: number): BufferGeometry {
+  const g = new IcosahedronGeometry(1, detail)
+  const p = g.getAttribute('position')
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i)
+    const y = p.getY(i)
+    const z = p.getZ(i)
+    const n = 1 + amount * (Math.sin(x * 3.1 + seed) * Math.cos(z * 2.7 + seed * 1.3) + 0.5 * Math.sin(y * 4.3 + seed * 0.7))
+    p.setXYZ(i, x * n, y * n, z * n)
+  }
+  g.computeVertexNormals()
+  return g
+}
+
+/** Rounded field stone with moss on top (vertex colour by how much each face looks up). */
+export function rockGeometry(): BufferGeometry {
+  const g = paintedGeometry([{ geometry: lumpy(2, 0.12, 2), colour: PALETTE.stone, scale: [1, 0.62, 0.9] }])
+  const n = g.getAttribute('normal')
+  const c = g.getAttribute('color')
+  const stone = new Color(PALETTE.stone)
+  const dark = new Color(PALETTE.stoneDark)
+  const moss = new Color(PALETTE.moss)
+  const tmp = new Color()
+  for (let i = 0; i < n.count; i++) {
+    const up = n.getY(i)
+    tmp.copy(dark).lerp(stone, Math.min(1, Math.max(0, up + 0.6)))
+    if (up > 0.75) tmp.lerp(moss, Math.min(1, (up - 0.75) * 4))
+    c.setXYZ(i, tmp.r, tmp.g, tmp.b)
+  }
+  return g
 }
 
 export function spruceGeometry(): BufferGeometry {
   return paintedGeometry([
-    { geometry: new CylinderGeometry(0.18, 0.25, 1.4, 5), colour: PALETTE.trunk, at: [0, 0.7, 0] },
-    { geometry: new ConeGeometry(1.9, 3.4, 7), colour: PALETTE.spruce, at: [0, 2.6, 0] },
-    { geometry: new ConeGeometry(1.45, 2.8, 7), colour: PALETTE.spruceLight, at: [0, 4.1, 0] },
-    { geometry: new ConeGeometry(0.95, 2.1, 7), colour: PALETTE.spruce, at: [0, 5.4, 0] },
+    { geometry: new CylinderGeometry(0.16, 0.26, 1.6, 7), colour: PALETTE.trunk, at: [0, 0.8, 0] },
+    { geometry: new ConeGeometry(2.0, 2.6, 9), colour: PALETTE.spruce, at: [0, 2.3, 0] },
+    { geometry: new ConeGeometry(1.6, 2.4, 9), colour: PALETTE.spruceLight, at: [0, 3.5, 0] },
+    { geometry: new ConeGeometry(1.15, 2.1, 9), colour: PALETTE.spruce, at: [0, 4.65, 0] },
+    { geometry: new ConeGeometry(0.7, 1.6, 9), colour: PALETTE.spruceLight, at: [0, 5.7, 0] },
   ])
 }
 
-export function rockGeometry(): BufferGeometry {
-  return paintedGeometry([{ geometry: new DodecahedronGeometry(1, 0), colour: PALETTE.stone, scale: [1, 0.62, 1] }])
+/** Round-crowned beech for the forest edge and the odd tree out in the meadow. */
+export function beechGeometry(): BufferGeometry {
+  return paintedGeometry([
+    { geometry: new CylinderGeometry(0.22, 0.34, 2.6, 8), colour: PALETTE.trunk, at: [0, 1.3, 0] },
+    { geometry: lumpy(1, 0.1, 1), colour: PALETTE.beech, at: [0, 3.6, 0], scale: [1.9, 1.6, 1.9] },
+    { geometry: lumpy(1, 0.1, 4), colour: PALETTE.beechLight, at: [0.9, 4.3, 0.5], scale: [1.2, 1.1, 1.2] },
+    { geometry: lumpy(1, 0.1, 7), colour: PALETTE.beechLight, at: [-0.8, 4.1, -0.6], scale: [1.25, 1.1, 1.2] },
+    { geometry: lumpy(1, 0.1, 9), colour: PALETTE.beech, at: [0.1, 4.9, -0.1], scale: [1.1, 0.95, 1.1] },
+  ])
 }
 
-/** Three blades of a tuft, as flat-shaded cones. Tinted per instance. */
+export function bushGeometry(): BufferGeometry {
+  return paintedGeometry([
+    { geometry: lumpy(1, 0.12, 3), colour: PALETTE.beech, at: [0, 0.5, 0], scale: [0.9, 0.7, 0.9] },
+    { geometry: lumpy(1, 0.12, 5), colour: PALETTE.beechLight, at: [0.5, 0.45, 0.3], scale: [0.6, 0.55, 0.6] },
+  ])
+}
+
+/** Blades of a grass clump as thin tapered cones, tinted per instance. */
 export function tuftGeometry(): BufferGeometry {
+  const parts: PaintedPart[] = []
+  const blades = 7
+  for (let i = 0; i < blades; i++) {
+    const a = (i / blades) * Math.PI * 2
+    const r = i === 0 ? 0 : 0.12
+    const h = 0.45 + ((i * 37) % 10) * 0.035
+    parts.push({ geometry: new ConeGeometry(0.06, h, 3), colour: i % 2 ? '#ffffff' : '#e4f0d8', at: [Math.cos(a) * r, h / 2, Math.sin(a) * r], rotate: [Math.sin(a) * 0.35, a, Math.cos(a) * 0.35] })
+  }
+  return paintedGeometry(parts)
+}
+
+/** A meadow flower: stem and a round head, tinted per instance. */
+export function flowerGeometry(): BufferGeometry {
   return paintedGeometry([
-    { geometry: new ConeGeometry(0.22, 0.75, 4), colour: '#ffffff', at: [0, 0.37, 0] },
-    { geometry: new ConeGeometry(0.18, 0.55, 4), colour: '#ffffff', at: [0.25, 0.27, 0.12], rotate: [0.2, 0, -0.25] },
-    { geometry: new ConeGeometry(0.18, 0.6, 4), colour: '#ffffff', at: [-0.2, 0.3, -0.15], rotate: [-0.25, 0, 0.2] },
+    { geometry: new CylinderGeometry(0.015, 0.02, 0.36, 3, 1, true), colour: '#5b8f3a', at: [0, 0.18, 0] },
+    { geometry: new CylinderGeometry(0.09, 0.05, 0.04, 6, 1), colour: '#ffffff', at: [0, 0.38, 0] },
   ])
 }
 
-/** The salaš: a log hut with a steep shingle roof and a cheese-smoking chimney. */
+/** A clump of meadow flowers in mixed colours on a tuft of leaves (colours baked in, so one draw call). */
+export function flowerClumpGeometry(): BufferGeometry {
+  const parts: PaintedPart[] = [{ geometry: new SphereGeometry(1, 6, 4), colour: '#6aa84a', at: [0, 0.06, 0], scale: [0.26, 0.1, 0.26] }]
+  const petals = ['#fff3c4', '#ffd34d', '#c6a0ee', '#ff9fb0', '#ffffff']
+  const flowers = [[0, 0, 0.5], [0.18, 0.1, 0.38], [-0.14, 0.15, 0.42], [0.05, -0.18, 0.34], [-0.2, -0.08, 0.3]] as const
+  flowers.forEach(([x, z, h], i) => {
+    parts.push({ geometry: new CylinderGeometry(0.014, 0.018, h, 3, 1, true), colour: '#5b8f3a', at: [x, h / 2, z] })
+    parts.push({ geometry: new CylinderGeometry(0.1, 0.05, 0.05, 6, 1), colour: petals[i], at: [x, h + 0.02, z] })
+    parts.push({ geometry: new CylinderGeometry(0.035, 0.035, 0.02, 5, 1), colour: i === 1 ? '#e58a2a' : '#ffd35a', at: [x, h + 0.05, z] })
+  })
+  return paintedGeometry(parts)
+}
+
+/** The salaš: log hut with a steep shingle roof, a stone chimney, a lit window and a bench by the door. */
 export function hutGeometry(): BufferGeometry {
-  const roof = new CylinderGeometry(0.01, 1, 1, 4, 1)
+  const parts: PaintedPart[] = []
+  const W = 8
+  const D = 6
+  // Log walls: stacked round logs, ends sticking out at the corners.
+  for (let k = 0; k < 9; k++) {
+    const y = 0.18 + k * 0.33
+    const c = k % 2 ? PALETTE.log : PALETTE.logDark
+    for (const z of [-D / 2, D / 2]) parts.push({ geometry: new CylinderGeometry(0.18, 0.18, W + 0.6, 8), colour: c, at: [0, y, z], rotate: [0, 0, Math.PI / 2] })
+    for (const x of [-W / 2, W / 2]) parts.push({ geometry: new CylinderGeometry(0.18, 0.18, D + 0.6, 8), colour: c, at: [x, y + 0.16, 0], rotate: [Math.PI / 2, 0, 0] })
+  }
+  parts.push({ geometry: new BoxGeometry(W - 0.2, 3, D - 0.2), colour: PALETTE.logDark, at: [0, 1.5, 0] })
+  // Gables and the roof: two shingle slopes with a wide overhang.
+  const slope = Math.atan2(2.6, D / 2 + 0.8)
+  const len = Math.hypot(2.6, D / 2 + 0.8)
+  for (const side of [1, -1]) {
+    parts.push({ geometry: new BoxGeometry(W + 1.6, 0.22, len), colour: PALETTE.shingle, at: [0, 3.1 + 1.3, side * (D / 4 + 0.4)], rotate: [side * slope, 0, 0] })
+    for (let r = 0; r < 4; r++) parts.push({ geometry: new BoxGeometry(W + 1.62, 0.06, 0.12), colour: PALETTE.shingleDark, at: [0, 3.1 + 1.3 + 0.12 - (r - 1.5) * 0.55 * Math.sin(slope), side * (D / 4 + 0.4 + (r - 1.5) * 0.55 * Math.cos(slope))], rotate: [side * slope, 0, 0] })
+  }
+  const gable = new Shape([new Vector2(-D / 2, 0), new Vector2(D / 2, 0), new Vector2(0, 2.6)])
+  for (const x of [W / 2 - 0.1, -W / 2 - 0.1]) parts.push({ geometry: new ExtrudeGeometry(gable, { depth: 0.2, bevelEnabled: false }), colour: PALETTE.log, at: [x, 3.1, 0], rotate: [0, Math.PI / 2, 0] })
+  parts.push({ geometry: new CylinderGeometry(0.16, 0.16, W + 1.8, 8), colour: PALETTE.logDark, at: [0, 5.7, 0], rotate: [0, 0, Math.PI / 2] })
+  // Chimney.
+  parts.push({ geometry: new BoxGeometry(0.8, 2.2, 0.8), colour: PALETTE.stone, at: [2.4, 5.1, 1.1] })
+  parts.push({ geometry: new BoxGeometry(0.95, 0.18, 0.95), colour: PALETTE.stoneDark, at: [2.4, 6.2, 1.1] })
+  // Door and window on the long side facing the pen (−z), a bench beside the door.
+  parts.push({ geometry: new BoxGeometry(1.3, 2.1, 0.2), colour: '#5b3a22', at: [-1.2, 1.05, -D / 2 - 0.15] })
+  parts.push({ geometry: new BoxGeometry(1.5, 0.16, 0.24), colour: PALETTE.logDark, at: [-1.2, 2.18, -D / 2 - 0.18] })
+  parts.push({ geometry: new BoxGeometry(1.1, 0.9, 0.12), colour: PALETTE.windowGlow, at: [1.9, 1.75, -D / 2 - 0.15] })
+  parts.push({ geometry: new BoxGeometry(1.3, 0.12, 0.25), colour: PALETTE.logDark, at: [1.9, 1.25, -D / 2 - 0.2] })
+  parts.push({ geometry: new BoxGeometry(0.08, 0.9, 0.16), colour: PALETTE.logDark, at: [1.9, 1.75, -D / 2 - 0.2] })
+  parts.push({ geometry: new BoxGeometry(2.2, 0.12, 0.5), colour: PALETTE.log, at: [1.6, 0.55, -D / 2 - 0.6] })
+  for (const x of [0.7, 2.5]) parts.push({ geometry: new BoxGeometry(0.14, 0.5, 0.4), colour: PALETTE.logDark, at: [x, 0.25, -D / 2 - 0.6] })
+  // Stone footing.
+  parts.push({ geometry: new BoxGeometry(W + 0.5, 0.3, D + 0.5), colour: PALETTE.stoneDark, at: [0, 0.05, 0] })
+  return paintedGeometry(parts)
+}
+
+/** A split-rail fence post (rounded, slightly darker at the foot). */
+export function postGeometry(): BufferGeometry {
   return paintedGeometry([
-    { geometry: new BoxGeometry(8, 3, 6), colour: PALETTE.wood, at: [0, 1.5, 0] },
-    { geometry: new BoxGeometry(8.2, 0.25, 6.2), colour: PALETTE.woodDark, at: [0, 0.9, 0] },
-    { geometry: new BoxGeometry(8.2, 0.25, 6.2), colour: PALETTE.woodDark, at: [0, 2.0, 0] },
-    { geometry: roof, colour: PALETTE.roof, at: [0, 4.4, 0], scale: [6.6, 2.9, 5.4], rotate: [0, Math.PI / 4, 0] },
-    { geometry: new BoxGeometry(1.4, 2.1, 0.2), colour: PALETTE.woodDark, at: [0, 1.05, -3.05] },
-    { geometry: new BoxGeometry(0.7, 1.8, 0.7), colour: PALETTE.stone, at: [2.4, 5, 0.8] },
+    { geometry: new CylinderGeometry(0.11, 0.13, 1.3, 7), colour: PALETTE.log, at: [0, 0.65, 0] },
+    { geometry: new ConeGeometry(0.11, 0.14, 7), colour: PALETTE.logDark, at: [0, 1.37, 0] },
   ])
 }
+
+/** A rail one metre long along +x, scaled to the gap. */
+export function railGeometry(): BufferGeometry {
+  return paintedGeometry([{ geometry: new CylinderGeometry(0.06, 0.06, 1, 6), colour: PALETTE.log, rotate: [0, 0, Math.PI / 2] }])
+}
+

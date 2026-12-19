@@ -34,12 +34,15 @@ export class Hud {
   private readonly wolfMarkers: HTMLElement[] = []
   private readonly homeMarker: HTMLElement
   private readonly hint: HTMLElement
+  private hintText: Text
+  private readonly keyboard: boolean
   private readonly keysHint: HTMLElement | null = null
   private shownSheep = -1
   private shownWool = -1
 
   constructor(root: HTMLElement, keyboard: boolean) {
     this.root = root
+    this.keyboard = keyboard
     root.replaceChildren()
     const top = document.createElement('div')
     top.className = 'hud-top'
@@ -108,7 +111,9 @@ export class Hud {
     this.homeMarker.dataset.testid = 'home-marker'
     this.hint = document.createElement('div')
     this.hint.className = 'hint'
-    this.hint.append(icon('hand'), document.createTextNode(keyboard ? t('hintKeys') : t('hintDrag')))
+    this.hintText = document.createTextNode(keyboard ? t('hintKeys') : t('hintTap'))
+    this.hint.dataset.testid = 'hint'
+    this.hint.append(icon('hand'), this.hintText)
     root.append(this.markers, top, this.whistle, this.hint)
     if (keyboard) {
       this.keysHint = document.createElement('div')
@@ -130,7 +135,7 @@ export class Hud {
     return m
   }
 
-  update(state: DayState, pasture: Pasture, width: number, height: number): void {
+  update(state: DayState, pasture: Pasture, width: number, height: number, selected = false): void {
     const f = dayFraction(state)
     const p = arcPoint(f)
     this.sunDot.setAttribute('cx', p.x.toFixed(1))
@@ -139,6 +144,8 @@ export class Hud {
     // After sunset the moon waits at the end of the arc, shrinking with the moonlit grace.
     this.sunDot.setAttribute('r', state.night ? `${(5 + 6 * Math.max(0, 1 - (state.time - state.length) / NIGHT_GRACE)).toFixed(1)}` : '11')
     this.hint.hidden = state.started
+    const hint = this.keyboard ? t('hintKeys') : selected ? t('hintTarget') : t('hintTap')
+    if (this.hintText.data !== hint) this.hintText.data = hint
     // The corner reminder takes over from the big hint once the day is under way.
     if (this.keysHint) this.keysHint.hidden = !state.started
 
@@ -189,7 +196,8 @@ export class Hud {
     const top = 120
     // Bottom edge sits above the whistle button.
     const bottom = height - 130
-    const on = !at.behind && at.x > pad && at.x < width - pad && at.y > top && at.y < bottom
+    // On screen means the wolf itself can be seen: the marker steps in only when it really cannot.
+    const on = !at.behind && at.x > 8 && at.x < width - 8 && at.y > 70 && at.y < height - 16
     m.classList.toggle('onscreen', on)
     if (on && !ring) {
       m.hidden = true

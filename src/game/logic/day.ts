@@ -2,6 +2,7 @@ import { DAY_SECONDS, DUSK_AT, GOLDEN_AT, NIGHT_GRACE, NIGHT_HOME_RADIUS, PEN, S
 import { stepDogs } from './dog.ts'
 import { flockCentre, stepSheep } from './flock.ts'
 import { seeded } from './rng.ts'
+import { findPath } from './path.ts'
 import { createValley, pushOut, type Valley } from './valley.ts'
 import type { Vec } from './vec.ts'
 import { stepWolves } from './wolves.ts'
@@ -14,6 +15,19 @@ export interface Body extends Vec {
   vx: number
   vy: number
   heading: number
+}
+
+/** The shepherd walks to a tapped destination along a path, or follows a held finger. */
+export interface Shepherd extends Body {
+  /** Where a tap sent him; null when he stands or is steered by a held finger or the keys. */
+  dest: Vec | null
+  /** Remaining waypoints to `dest` (the last one is `dest`). */
+  path: Vec[]
+  /** Wolf id he walks after (a tap on a wolf), or -1. */
+  chase: number
+  /** Seconds left of a swing of the crook (0 = none). The bonk lands at the start. */
+  swing: number
+  repath: number
 }
 
 export interface Sheep extends Body {
@@ -53,6 +67,8 @@ export interface Wolf extends Body {
   timer: number
   den: Vec
   target: number
+  /** Seconds left of the knock-back after the crook hit it (it flees fast, tail down). */
+  hit: number
 }
 
 export interface DayInput {
@@ -61,8 +77,12 @@ export interface DayInput {
   /** Keyboard direction (unit or zero). Wins over the target. */
   dir: Vec | null
   whistle: boolean
-  /** A tap: send the dog to this point. */
+  /** Send the dog to this point (kept for tests and tools; the touch controls leave the dog to itself). */
   sendDog: Vec | null
+  /** A tap on the ground: the shepherd walks there round rocks and fences. A tap on himself stops him. */
+  goto?: Vec | null
+  /** A tap on a wolf: the shepherd goes after it and gives it the crook. */
+  chase?: number | null
 }
 
 export const NO_INPUT: DayInput = { target: null, dir: null, whistle: false, sendDog: null }
@@ -77,6 +97,8 @@ export type DayEvent =
   | { type: 'night' }
   | { type: 'wolfWarn'; wolf: number }
   | { type: 'wolfScared'; wolf: number }
+  /** The shepherd's crook hits a wolf: it yelps and runs for the forest. */
+  | { type: 'bonk'; wolf: number }
   | { type: 'bolt'; sheep: number }
   | { type: 'rescued'; sheep: number }
   | { type: 'penned'; sheep: number }
@@ -106,7 +128,7 @@ export interface DayState {
   time: number
   started: boolean
   accumulator: number
-  shepherd: Body
+  shepherd: Shepherd
   sheep: Sheep[]
   dogs: Dog[]
   wolves: Wolf[]
@@ -179,7 +201,7 @@ export function createDay(options: DayOptions): DayState {
     time: 0,
     started: false,
     accumulator: 0,
-    shepherd: { x: gateX, y: PEN.y0 - 4, vx: 0, vy: 0, heading: -Math.PI / 2 },
+    shepherd: { x: gateX, y: PEN.y0 - 4, vx: 0, vy: 0, heading: -Math.PI / 2, dest: null, path: [], chase: -1, swing: 0, repath: 0 },
     sheep,
     dogs,
     wolves: [],
@@ -221,7 +243,7 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
   const dt = STEP
   if (!state.started) {
     // The sun waits for the first move, so reading the scene costs no daylight.
-    if (!input.target && !(input.dir && (input.dir.x || input.dir.y)) && !input.sendDog && !input.whistle) return
+    if (!input.target && !(input.dir && (input.dir.x || input.dir.y)) && !input.sendDog && !input.whistle && !input.goto && input.chase == null) return
     state.started = true
   }
   state.time += dt
@@ -275,26 +297,94 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
   if (state.homeFor >= 1.2 || state.time >= state.length + NIGHT_GRACE) finishDay(state, events)
 }
 
+/** Speed factor when the shepherd runs at a wolf he was sent after. */
+const CHASE_RUN = 1.25
+/** Distance at which a tapped destination counts as reached. */
+const ARRIVE = 0.4
+
 function moveShepherd(state: DayState, input: DayInput, dt: number): void {
   const s = state.shepherd
+  s.swing = Math.max(0, s.swing - dt)
+  if (input.goto) {
+    s.chase = -1
+    if (Math.hypot(input.goto.x - s.x, input.goto.y - s.y) < 1.2) {
+      // A tap on the shepherd himself: stop here.
+      s.dest = null
+      s.path = []
+    } else {
+      s.path = findPath(state.valley, s, input.goto)
+      s.dest = s.path.length ? s.path[s.path.length - 1] : null
+    }
+  }
+  if (input.chase != null) {
+    const wolf = state.wolves[input.chase]
+    if (wolf && wolf.state !== 'waiting') {
+      s.chase = wolf.id
+      s.repath = 0
+    }
+  }
   let wantX = 0
   let wantY = 0
-  if (input.dir && (input.dir.x || input.dir.y)) {
-    const len = Math.hypot(input.dir.x, input.dir.y)
-    wantX = (input.dir.x / len) * SHEPHERD_SPEED
-    wantY = (input.dir.y / len) * SHEPHERD_SPEED
-  } else if (input.target) {
-    const dx = input.target.x - s.x
-    const dy = input.target.y - s.y
+  const steerBy = (gx: number, gy: number, slow: number, run = 1) => {
+    const dx = gx - s.x
+    const dy = gy - s.y
     const d = Math.hypot(dx, dy)
-    // Analogue: a finger right on the shepherd stands him still, a little ahead walks slowly, farther walks.
-    const speed = SHEPHERD_SPEED * Math.min(1, Math.max(0, (d - 0.8) / 4))
+    const speed = SHEPHERD_SPEED * run * Math.min(1, Math.max(0, (d - slow) / 3.5))
     if (d > 0.01) {
       wantX = (dx / d) * speed
       wantY = (dy / d) * speed
     }
   }
-  const k = Math.min(1, SHEPHERD_ACCEL * dt / SHEPHERD_SPEED)
+  if (input.dir && (input.dir.x || input.dir.y)) {
+    const len = Math.hypot(input.dir.x, input.dir.y)
+    wantX = (input.dir.x / len) * SHEPHERD_SPEED
+    wantY = (input.dir.y / len) * SHEPHERD_SPEED
+    s.dest = null
+    s.path = []
+    s.chase = -1
+  } else if (input.target) {
+    // Held finger (quick move): analogue, a finger right on the shepherd stands him still.
+    const dx = input.target.x - s.x
+    const dy = input.target.y - s.y
+    const d = Math.hypot(dx, dy)
+    const speed = SHEPHERD_SPEED * Math.min(1, Math.max(0, (d - 0.8) / 4))
+    if (d > 0.01) {
+      wantX = (dx / d) * speed
+      wantY = (dy / d) * speed
+    }
+    s.dest = null
+    s.path = []
+    s.chase = -1
+  } else if (s.chase >= 0) {
+    const wolf = state.wolves[s.chase]
+    if (!wolf || (wolf.state !== 'stalking' && wolf.state !== 'herding' && wolf.state !== 'warning')) {
+      s.chase = -1
+      s.dest = null
+      s.path = []
+    } else {
+      s.repath -= dt
+      if (s.repath <= 0 || !s.path.length) {
+        s.repath = 0.4
+        s.path = findPath(state.valley, s, wolf)
+      }
+      s.dest = { x: wolf.x, y: wolf.y }
+      const next = s.path[0] ?? wolf
+      // He runs at a wolf, a little faster than he walks.
+      steerBy(next.x, next.y, 0, CHASE_RUN)
+      if (s.path.length && Math.hypot(next.x - s.x, next.y - s.y) < 1.2) s.path.shift()
+    }
+  } else if (s.dest) {
+    // Skip waypoints already reached; slow down only into the last one.
+    while (s.path.length > 1 && Math.hypot(s.path[0].x - s.x, s.path[0].y - s.y) < 1.2) s.path.shift()
+    const next = s.path[0] ?? s.dest
+    const last = s.path.length <= 1
+    steerBy(next.x, next.y, last ? 0 : -10)
+    if (last && Math.hypot(s.dest.x - s.x, s.dest.y - s.y) < ARRIVE) {
+      s.dest = null
+      s.path = []
+    }
+  }
+  const k = Math.min(1, (SHEPHERD_ACCEL * dt) / SHEPHERD_SPEED)
   s.vx += (wantX - s.vx) * k
   s.vy += (wantY - s.vy) * k
   s.x += s.vx * dt

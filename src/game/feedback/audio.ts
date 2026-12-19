@@ -157,6 +157,36 @@ export class Sound {
     this.tone('triangle', 520, this.ctx.currentTime, 0.08, 0.05, 0.8)
   }
 
+  /** The crook lands: a wooden thwack, then the wolf's yelp sliding up and away. */
+  bonk(): void {
+    if (!this.ctx) return
+    const ctx = this.ctx
+    const t = ctx.currentTime + 0.2
+    const src = ctx.createBufferSource()
+    src.buffer = this.noise
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'bandpass'
+    filter.frequency.value = 900
+    filter.Q.value = 2
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0.0001, t)
+    gain.gain.exponentialRampToValueAtTime(0.5, t + 0.005)
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.12)
+    src.connect(filter).connect(gain).connect(this.master!)
+    src.start(t)
+    src.stop(t + 0.15)
+    this.tone('triangle', 180, t, 0.08, 0.08, 0.6)
+    this.tone('sawtooth', 820, t + 0.08, 0.22, 0.05, 1.7)
+    this.tone('sawtooth', 900, t + 0.34, 0.2, 0.04, 1.6)
+  }
+
+  /** Feedback for a tap that sets the shepherd's destination. */
+  select(): void {
+    if (!this.ctx) return
+    const t = this.ctx.currentTime
+    this.tone('sine', 740, t, 0.07, 0.04, 1.2)
+  }
+
   tap(): void {
     if (!this.ctx) return
     this.tone('triangle', 660, this.ctx.currentTime, 0.06, 0.04)

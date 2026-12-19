@@ -1,5 +1,7 @@
-// Plays days in the real game with one simulated thumb: the bot's target is turned into a screen point and sent
-// as real touch events, so the camera, the hold-to-steer mapping and the HUD are all in the loop.
+// Plays days in the real game with one simulated thumb on the tap-to-move controls: the bot's choice (a spot on the
+// ground, a wolf, the shepherd himself to stop, or the whistle) becomes a real tap on the screen, so the camera,
+// the screen-to-ground mapping, the hit tests and the HUD are all in the loop. A spot off screen is tapped at the
+// screen edge in its direction, as a person would.
 // The clock is stepped (?manual), so it runs the same on a machine without a GPU.
 //
 // Usage: node tools/capture/thumb-browser.ts <baseUrl>
@@ -30,9 +32,10 @@ interface Snapshot {
   time: number
   started: boolean
   result: { home: number; total: number; chased: number; ranAway: number; wool: number; stars: number } | null
-  target: { x: number; y: number } | null
   whistle: boolean
+  /** Screen point to tap, and where the shepherd stands on screen (to clamp taps off screen along that line). */
   thumb: { x: number; y: number; behind: boolean } | null
+  from: { x: number; y: number } | null
   herding: number
 }
 
@@ -53,13 +56,15 @@ const step = async () => {
 for (let i = 0; i < 10; i++) await step()
 
 const whistleBox = async () => (await page.getByTestId('whistle').boundingBox())!
-let thumbDown = false
-async function thumb(type: 'touchStart' | 'touchMove' | 'touchEnd', x = 0, y = 0): Promise<void> {
+let taps = 0
+async function tapAt(x: number, y: number): Promise<void> {
+  taps++
   if (touch) {
-    await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   } else {
-    const t = type === 'touchStart' ? 'mousePressed' : type === 'touchEnd' ? 'mouseReleased' : 'mouseMoved'
-    await cdp.send('Input.dispatchMouseEvent', { type: t, x, y, button: 'left', buttons: type === 'touchEnd' ? 0 : 1, clickCount: 1 })
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 })
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 })
   }
 }
 async function tapWhistle(): Promise<void> {
@@ -74,18 +79,35 @@ async function tapWhistle(): Promise<void> {
 
 const snapshot = () =>
   page.evaluate((s) => {
-    const h = (window as unknown as { homeward: { state: () => { time: number; started: boolean; result: Snapshot['result']; wolves: { state: string; timer: number }[] }; mode: () => string; thumb: (s: string) => { target: { x: number; y: number } | null; whistle: boolean }; toScreen: (x: number, y: number) => { x: number; y: number; behind: boolean } } }).homeward
+    type P = { x: number; y: number }
+    const h = (window as unknown as { homeward: { state: () => { time: number; started: boolean; result: Snapshot['result']; shepherd: P; wolves: (P & { state: string; timer: number })[] }; mode: () => string; thumb: (s: string) => { whistle: boolean; goto: P | null; chase: number | null }; toScreen: (x: number, y: number, lift?: number) => P & { behind: boolean } } }).homeward
     const state = h.state()
     const mode = h.mode()
-    const choice = mode === 'day' ? h.thumb(s) : { target: null, whistle: false }
-    return { mode, time: state.time, started: state.started, result: state.result, target: choice.target, whistle: choice.whistle, thumb: choice.target ? h.toScreen(choice.target.x, choice.target.y) : null, herding: Math.max(0, ...state.wolves.filter((w) => w.state === 'herding').map((w) => w.timer)) }
+    const choice = mode === 'day' ? h.thumb(s) : { whistle: false, goto: null, chase: null }
+    const sh = state.shepherd
+    let thumb: (P & { behind: boolean }) | null = null
+    if (choice.chase !== null) {
+      const w = state.wolves[choice.chase]
+      thumb = h.toScreen(w.x, w.y, 0.7)
+    } else if (choice.goto) {
+      // A tap on the shepherd himself (to stop him) aims at his body, not his feet.
+      const d = Math.hypot(choice.goto.x - sh.x, choice.goto.y - sh.y)
+      // A far spot (maybe behind the camera) is aimed at 9 m along its direction, then pushed to the screen edge.
+      const k = d > 9 ? 9 / d : 1
+      thumb = h.toScreen(sh.x + (choice.goto.x - sh.x) * k, sh.y + (choice.goto.y - sh.y) * k, d < 1.2 ? 1.1 : 0)
+      if (d > 9) {
+        const far = h.toScreen(sh.x + (choice.goto.x - sh.x) * k * 6, sh.y + (choice.goto.y - sh.y) * k * 6, 0)
+        if (!far.behind) thumb = { ...thumb, x: thumb.x + (far.x - thumb.x) * 2, y: thumb.y + (far.y - thumb.y) * 2 }
+        else thumb = { ...thumb, x: thumb.x + (thumb.x - h.toScreen(sh.x, sh.y).x) * 4, y: thumb.y + (thumb.y - h.toScreen(sh.x, sh.y).y) * 4 }
+      }
+    }
+    return { mode, time: state.time, started: state.started, result: state.result, whistle: choice.whistle, thumb, from: h.toScreen(sh.x, sh.y, 1), herding: Math.max(0, ...state.wolves.filter((w) => w.state === 'herding').map((w) => w.timer)) }
   }, style)
 
 const results: Snapshot['result'][] = []
 let videoFrame = 0
 for (let d = 1; d <= days; d++) {
   await page.getByTestId(d === 1 ? 'play' : 'back').click()
-  let nextDecision = 0
   let n = 0
   const taken = new Set<string>()
   // The intro splash fades by itself; the day starts at the first touch.
@@ -96,21 +118,28 @@ for (let d = 1; d <= days; d++) {
       await step()
       continue
     }
-    if (snap.time >= nextDecision || !snap.started) {
-      nextDecision = snap.time + 0.25
-      if (snap.whistle) {
-        if (thumbDown) await thumb('touchEnd')
-        thumbDown = false
-        await tapWhistle()
-      } else if (snap.thumb) {
+    // The bot paces itself (it looks again twice a second), so every choice it makes is acted on.
+    {
+      if (snap.whistle) await tapWhistle()
+      else if (snap.thumb && snap.from) {
         const b = await whistleBox()
-        let x = Math.min(vw - 8, Math.max(8, snap.thumb.x))
-        let y = Math.min(vh - 8, Math.max(120, snap.thumb.y))
-        // A thumb steers round the whistle button rather than onto it.
+        // Taps stay on the playfield: below the top HUD, above the bottom edge, off the whistle button.
+        const box = { x0: 12, x1: vw - 12, y0: 130, y1: vh - 24 }
+        let { x, y } = snap.thumb
+        if (snap.thumb.behind) y = vh * 2
+        if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1) {
+          // Off screen: tap at the edge along the line from the shepherd.
+          const dx = x - snap.from.x
+          const dy = y - snap.from.y
+          let t = 1
+          if (dx) t = Math.min(t, Math.max((box.x0 - snap.from.x) / dx, (box.x1 - snap.from.x) / dx))
+          if (dy) t = Math.min(t, Math.max((box.y0 - snap.from.y) / dy, (box.y1 - snap.from.y) / dy))
+          x = snap.from.x + dx * t
+          y = snap.from.y + dy * t
+        }
         if (x > b.x - 6 && y > b.y - 6) x = b.x - 10
-        if (snap.thumb.behind) y = vh - 8
-        await thumb(thumbDown ? 'touchMove' : 'touchStart', x, y)
-        thumbDown = true
+        if (process.env.DEBUG) console.log(`t=${snap.time.toFixed(1)} tap ${x.toFixed(0)},${y.toFixed(0)} from ${snap.from.x.toFixed(0)},${snap.from.y.toFixed(0)} want ${snap.thumb.x.toFixed(0)},${snap.thumb.y.toFixed(0)}`)
+        await tapAt(x, y)
       }
     }
     // SHOT_HERD: one picture per day of a sheep being driven off, a second into it.
@@ -129,8 +158,6 @@ for (let d = 1; d <= days; d++) {
     await step()
     n++
   }
-  if (thumbDown) await thumb('touchEnd')
-  thumbDown = false
   // Ending pause, then the results count up.
   for (let i = 0; i < fps * 2; i++) {
     if (videoDay === d && i % videoEvery === 0) await page.screenshot({ path: `${out}/frames/${String(videoFrame++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 88 })
@@ -139,7 +166,7 @@ for (let d = 1; d <= days; d++) {
   await page.getByTestId('results').waitFor()
   const result = (await snapshot()).result
   results.push(result)
-  console.log(`day ${d}: home ${result!.home}/${result!.total} (${Math.round((result!.home / result!.total) * 100)}%), chased ${result!.chased}, left out ${result!.ranAway}, wool ${result!.wool.toFixed(1)}, stars ${result!.stars}`)
+  console.log(`day ${d} (${taps} taps so far): home ${result!.home}/${result!.total} (${Math.round((result!.home / result!.total) * 100)}%), chased ${result!.chased}, left out ${result!.ranAway}, wool ${result!.wool.toFixed(1)}, stars ${result!.stars}`)
   await page.waitForTimeout(1800)
   if (videoDay === d) for (let i = 0; i < 30; i++) await page.screenshot({ path: `${out}/frames/${String(videoFrame++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 88 })
   if (process.env.SHOT_RESULTS) await page.screenshot({ path: `${out}/day${d}-results.png` })

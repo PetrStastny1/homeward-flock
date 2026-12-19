@@ -39,6 +39,9 @@ let hud: Hud | null = null
 let lastFrame = 0
 let endingFor = 0
 let view = { x: day.shepherd.x, y: day.shepherd.y }
+/** Capture tools can pull the camera in for close-ups (?test only). */
+let captureZoom = 1
+let captureLook: { x: number; y: number } | null = null
 /** Main-thread milliseconds spent by the game, split so a frame's cost can be judged apart from catch-up steps. */
 const frameCost = { ms: 0, frames: 0, logicMs: 0, steps: 0, renderMs: 0, drawMs: 0, hudMs: 0 }
 
@@ -55,12 +58,18 @@ interface Finger {
 const fingers = new Map<number, Finger>()
 const keys = new Set<string>()
 let pendingWhistle = false
-let pendingDog: { x: number; y: number } | null = null
-/** The pointer that steers: the first one down. Others only tap. */
+let pendingGoto: { x: number; y: number } | null = null
+let pendingChase: number | null = null
+/** The shepherd is selected (tap on him): a gold ring, and on desktop a ghost follows the pointer. */
+let selected = false
+/** The pointer that steers by holding (quick move): the first one down, once it is held or dragged. */
 let steering: number | null = null
 
 const TAP_MS = 220
 const TAP_MOVE = 14
+/** Screen radius, px, of a tap that counts as on the shepherd or on a wolf. */
+const HIT_SHEPHERD = 42
+const HIT_WOLF = 56
 
 function steerTarget(): { x: number; y: number } | null {
   if (steering === null || !pasture) return null
@@ -77,10 +86,60 @@ function keyDir(): { x: number; y: number } | null {
 
 /** Input for the next logic steps; one-shot actions go to the first step only. */
 function currentInput(): DayInput {
-  const input: DayInput = { target: steerTarget(), dir: keyDir(), whistle: pendingWhistle, sendDog: pendingDog }
+  const input: DayInput = { target: steerTarget(), dir: keyDir(), whistle: pendingWhistle, sendDog: null, goto: pendingGoto, chase: pendingChase }
   pendingWhistle = false
-  pendingDog = null
+  pendingGoto = null
+  pendingChase = null
   return input
+}
+
+function onShepherd(x: number, y: number): boolean {
+  if (!pasture) return false
+  const sh = day.shepherd
+  return [0.3, 1.1, 1.9].some((lift) => {
+    const p = pasture!.toScreen(sh.x, sh.y, innerWidth, innerHeight, lift)
+    return Math.hypot(p.x - x, p.y - y) < HIT_SHEPHERD
+  })
+}
+
+function wolfAt(x: number, y: number): number | null {
+  if (!pasture) return null
+  let best: number | null = null
+  let bestD = HIT_WOLF
+  for (const w of day.wolves) {
+    if (w.state === 'waiting' || w.state === 'fleeing') continue
+    const p = pasture.toScreen(w.x, w.y, innerWidth, innerHeight, 0.7)
+    const d = Math.hypot(p.x - x, p.y - y)
+    if (d < bestD) {
+      bestD = d
+      best = w.id
+    }
+  }
+  return best
+}
+
+/**
+ * A tap: on the shepherd selects him (and stops him); on a wolf sends him after it; on the ground sends him
+ * there. The taught way is select, then target; a direct tap on the ground works too.
+ */
+function tap(x: number, y: number): void {
+  if (!pasture) return
+  if (onShepherd(x, y)) {
+    selected = !selected
+    if (selected) pendingGoto = { x: day.shepherd.x, y: day.shepherd.y }
+    sound.select()
+    return
+  }
+  const wolf = wolfAt(x, y)
+  if (wolf !== null) {
+    pendingChase = wolf
+    sound.select()
+    return
+  }
+  const at = pasture.toWorld(x, y, innerWidth, innerHeight)
+  if (!at) return
+  pendingGoto = at
+  sound.tap()
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -89,24 +148,40 @@ canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault()
   canvas.setPointerCapture(e.pointerId)
   fingers.set(e.pointerId, { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, downAt: performance.now() })
-  if (steering === null) steering = e.pointerId
 })
 canvas.addEventListener('pointermove', (e) => {
+  if (pasture && mode === 'day' && e.pointerType === 'mouse') pasture.hover = pasture.toWorld(e.clientX, e.clientY, innerWidth, innerHeight)
   const f = fingers.get(e.pointerId)
   if (!f) return
   f.x = e.clientX
   f.y = e.clientY
+  if (steering === null && Math.hypot(f.x - f.startX, f.y - f.startY) >= TAP_MOVE) steering = e.pointerId
+})
+canvas.addEventListener('pointerleave', () => {
+  if (pasture) pasture.hover = null
 })
 for (const type of ['pointerup', 'pointercancel'] as const) {
   canvas.addEventListener(type, (e) => {
     const f = fingers.get(e.pointerId)
     if (!f) return
     fingers.delete(e.pointerId)
-    if (steering === e.pointerId) steering = null
-    // A quick tap sends the dog there.
-    const quick = performance.now() - f.downAt < TAP_MS && Math.hypot(f.x - f.startX, f.y - f.startY) < TAP_MOVE
-    if (type === 'pointerup' && quick && mode === 'day' && pasture) pendingDog = pasture.toWorld(f.x, f.y, innerWidth, innerHeight)
+    const wasSteering = steering === e.pointerId
+    if (wasSteering) steering = null
+    const quick = performance.now() - f.downAt < TAP_MS * 2 && Math.hypot(f.x - f.startX, f.y - f.startY) < TAP_MOVE
+    if (type === 'pointerup' && !wasSteering && quick && mode === 'day') tap(f.x, f.y)
   })
+}
+
+/** Holding still on the ground (no drag) also steers after a moment: the quick move. */
+function promoteHolds(): void {
+  if (steering !== null) return
+  const nowMs = performance.now()
+  for (const f of fingers.values()) {
+    if (nowMs - f.downAt >= TAP_MS * 2) {
+      steering = f.id
+      return
+    }
+  }
 }
 canvas.addEventListener('contextmenu', (e) => e.preventDefault())
 addEventListener('touchmove', (e) => e.target instanceof Element && e.target.closest('.panel') ? undefined : e.preventDefault(), { passive: false })
@@ -216,6 +291,7 @@ function startDay(): void {
   mode = 'day'
   fingers.clear()
   steering = null
+  selected = false
   hud = new Hud(hudRoot, !matchMedia('(pointer: coarse)').matches)
   hud.whistle.addEventListener('pointerdown', (e) => {
     e.stopPropagation()
@@ -312,6 +388,11 @@ function react(events: DayEvent[]): void {
       }
       case 'bark':
         sound.bark()
+        pasture?.bark(e.dog)
+        break
+      case 'bonk':
+        sound.bonk()
+        pasture?.bonk(e.wolf)
         break
       case 'whistle':
         sound.whistle()
@@ -381,6 +462,7 @@ function frame(now: number): void {
     day.time = day.length * ATTRACT_HOUR
     advance(day, realDt, (s) => (Math.floor(lastFrame / 6000) % 3 === 0 ? thumbInput(attractBot, s) : NO_INPUT))
   } else if (mode === 'day') {
+    promoteHolds()
     react(advance(day, realDt, currentInput))
     if (day.result) {
       mode = 'ending'
@@ -403,18 +485,21 @@ function frame(now: number): void {
       ? { x: day.flock.x, y: day.flock.y - 4 }
       : mode === 'ending' || mode === 'results' || mode === 'shop'
         ? { x: day.valley.home.x, y: day.valley.home.y - 8 }
-        : { x: day.shepherd.x + (day.flock.x - day.shepherd.x) * lean, y: day.shepherd.y + (day.flock.y - day.shepherd.y) * lean + (touch || portrait ? 7 : 3) }
+        : { x: day.shepherd.x + (day.flock.x - day.shepherd.x) * lean, y: day.shepherd.y + (day.flock.y - day.shepherd.y) * lean - (touch || portrait ? 2.5 : 1.5) }
+  if (captureLook) Object.assign(goal, captureLook)
   const ease = 1 - Math.exp(-realDt * 3.2)
   view.x += (goal.x - view.x) * ease
   view.y += (goal.y - view.y) * ease
   if (pasture) {
-    pasture.aim(view, portrait, mode === 'title' ? 1.15 : 1, mode === 'title' ? 1.12 : 0.98)
+    pasture.selected = selected && mode === 'day'
+    if (!pasture.selected) pasture.hover = null
+    pasture.aim(view, portrait, (mode === 'title' ? 1.15 : 1) * captureZoom, mode === 'title' ? 1.12 : 0.98)
     const renderStart = performance.now()
     pasture.render(day, now / 1000, reducedMotion.matches)
     const hudStart = performance.now()
     frameCost.renderMs += hudStart - renderStart
     frameCost.drawMs += pasture.drawMs
-    if (hud && (mode === 'day' || mode === 'paused' || mode === 'ending')) hud.update(day, pasture, innerWidth, innerHeight)
+    if (hud && (mode === 'day' || mode === 'paused' || mode === 'ending')) hud.update(day, pasture, innerWidth, innerHeight, selected)
     frameCost.hudMs += performance.now() - hudStart
   }
   frameCost.ms += performance.now() - began
@@ -439,7 +524,17 @@ async function boot(): Promise<void> {
         frameCost,
         resetCost: () => Object.assign(frameCost, { ms: 0, frames: 0, logicMs: 0, steps: 0, renderMs: 0, drawMs: 0, hudMs: 0 }),
         info: () => pasture!.renderer.info.render,
-        toScreen: (x: number, y: number) => pasture!.toScreen(x, y, innerWidth, innerHeight),
+        toScreen: (x: number, y: number, lift = 0) => pasture!.toScreen(x, y, innerWidth, innerHeight, lift),
+        selected: () => selected,
+        zoom: (z: number) => {
+          captureZoom = z
+        },
+        look: (at: { x: number; y: number } | null) => {
+          captureLook = at
+        },
+        select: (on: boolean) => {
+          selected = on
+        },
         /** The one-thumb bot's choice for this moment, for tools/thumb-browser.ts. */
         thumb: (() => {
           let bot: ThumbBot | null = null
@@ -450,7 +545,7 @@ async function boot(): Promise<void> {
               botDay = day
             }
             const input = thumbInput(bot!, day)
-            return { target: input.target, whistle: input.whistle }
+            return { target: input.target, whistle: input.whistle, goto: input.goto ?? null, chase: input.chase ?? null }
           }
         })(),
       },

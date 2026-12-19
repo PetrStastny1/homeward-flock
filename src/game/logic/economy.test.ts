@@ -13,10 +13,10 @@ test('shearing turns the fleece of the sheep that came home into coins', () => {
 
 test('finishing a day pays out, moves to the next day and keeps a history', () => {
   const { progress, earned } = completeDay(NEW_PROGRESS, result(7.5, 18))
-  assert.equal(earned, 90)
+  assert.equal(earned, Math.round(7.5 * WOOL_PRICE))
   assert.equal(progress.day, 2)
-  assert.equal(progress.coins, 90)
-  assert.deepEqual(progress.history[0], { day: 1, home: 18, total: 20, wool: 7.5, coins: 90, stars: 2 })
+  assert.equal(progress.coins, earned)
+  assert.deepEqual(progress.history[0], { day: 1, home: 18, total: 20, wool: 7.5, coins: earned, stars: 2 })
   assert.equal(NEW_PROGRESS.coins, 0)
 })
 
@@ -34,4 +34,11 @@ test('lambs join overnight on days 1 and 2, the flock holds after', () => {
   assert.equal(lambsAfter(1), 6)
   assert.equal(lambsAfter(2), 6)
   assert.equal(lambsAfter(3), 0)
+})
+
+test('prices pace the salaš: one day of good wool does not buy the cheapest upgrade', () => {
+  // About 30 fleeces is a careful day 1 (tools/sim.ts); the first upgrade should take two days.
+  assert.ok(shearCoins(result(30), []) < priceOf('shears'))
+  assert.ok(shearCoins(result(30), []) * 2 >= priceOf('shears'))
+  assert.ok(priceOf('dog2') > priceOf('fence'))
 })

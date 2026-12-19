@@ -34,17 +34,18 @@ body { font-family: var(--font); color: var(--ink); -webkit-user-select: none; u
 .marker .icon { width: 34px; height: 34px; }
 .marker .pointer { position: absolute; inset: -12px; display: grid; justify-items: center; align-items: start; }
 .marker .pointer .icon { width: 18px; height: 18px; }
-.marker.wolf { background: #2b2f45; color: #2b2f45; animation: pulse 0.5s ease-in-out infinite alternate; }
+.marker.wolf { background: var(--enemy); color: var(--enemy); animation: pulse 0.5s ease-in-out infinite alternate; }
 .marker.wolf.herding { background: var(--danger); }
 .marker.wolf.herding.onscreen { background: transparent; border-color: var(--danger); border-width: 6px; }
-.marker.wolf.onscreen { background: transparent; box-shadow: none; width: 70px; height: 70px; margin: -35px 0 0 -35px; border: 4px solid var(--gold); }
+.marker.wolf.onscreen { background: transparent; box-shadow: none; width: 70px; height: 70px; margin: -35px 0 0 -35px; border: 4px solid var(--enemy-bright); }
 .marker.home { background: var(--linen); color: var(--wood-dark); }
 .marker.home.late { background: var(--danger); color: var(--danger); animation: pulse 0.45s ease-in-out infinite alternate; }
 @keyframes pulse { to { transform: scale(1.15); } }
 
 .hint { position: absolute; left: 50%; bottom: 24%; transform: translateX(-50%); display: grid; justify-items: center; gap: var(--space-2); color: var(--linen); font-weight: 800; font-size: var(--text-m); text-shadow: 0 2px 3px rgba(0, 0, 0, 0.4); }
-.hint .icon { width: 64px; height: 64px; animation: drag 1.6s ease-in-out infinite; }
-@keyframes drag { 0% { transform: translate(0, 0); } 50% { transform: translate(0, -60px); } 100% { transform: translate(0, 0); } }
+.hint { max-width: 86vw; text-align: center; }
+.hint .icon { width: 64px; height: 64px; animation: tap 1.2s ease-in-out infinite; }
+@keyframes tap { 0%, 100% { transform: translate(0, 0) scale(1); } 40% { transform: translate(0, -14px) scale(1); } 55% { transform: translate(0, 0) scale(0.86); } }
 @media (prefers-reduced-motion: reduce) { .hint .icon, .marker.wolf, .marker.home.late { animation: none; } }
 
 /* ---------- Screens ---------- */

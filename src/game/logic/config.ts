@@ -19,8 +19,8 @@ export const DUSK_AT = 0.6
 
 export const SHEPHERD_SPEED = 6
 export const SHEPHERD_ACCEL = 18
-/** Wolves will not come closer than this to the shepherd (the lantern). */
-export const SHEPHERD_SCARE = 4
+/** Within this of a wolf the shepherd gives it the crook (it runs for the forest). */
+export const SHEPHERD_SCARE = 3.4
 
 export const SHEEP_RADIUS = 0.7
 export const SHEEP_WALK = 4.6
@@ -87,14 +87,15 @@ export const GATE_WIDTH_FENCED = 13
 /** With the fence upgrade wolves keep out of the fenced home meadow around the gate. */
 export const HOME_MEADOW_RADIUS = 30
 
-export const WOOL_PRICE = 12
+/** Coins per full fleece. Tuned so one upgrade comes about every second day (prototype v2 price pass). */
+export const WOOL_PRICE = 4
 export const SHEARS_BONUS = 1.3
 
 export type UpgradeId = 'fence' | 'dog2' | 'shears'
 export const UPGRADES: readonly { id: UpgradeId; price: number }[] = [
   { id: 'shears', price: 150 },
-  { id: 'fence', price: 220 },
-  { id: 'dog2', price: 300 },
+  { id: 'fence', price: 260 },
+  { id: 'dog2', price: 400 },
 ]
 
 export interface PatchRecipe {

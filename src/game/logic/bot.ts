@@ -4,9 +4,9 @@ import { seeded } from './rng.ts'
 import type { Vec } from './vec.ts'
 
 /**
- * A simple one-thumb player for the kill-criteria check: it only ever holds one point (or lifts the thumb to
- * tap the whistle), re-decides four times a second like a person reacting, and aims a little off. It never
- * taps the dog. Careful waits for the flock, answers wolves and fetches herded sheep; naive just walks its
+ * A simple one-thumb player for the kill-criteria check, using the tap-to-move controls: it taps a spot on the
+ * ground (or a wolf, or the shepherd to stop him), or the whistle. It looks again twice a second like a person
+ * reacting, taps only when the plan changes, and aims a little off. It never commands the dog. Careful waits for the flock, answers wolves and fetches herded sheep; naive just walks its
  * route; greedy is careful but stays out until it is almost too late; safe is careful but skips the alpine meadow.
  */
 export type BotStyle = 'careful' | 'naive' | 'greedy' | 'safe'
@@ -19,7 +19,7 @@ export interface ThumbBot {
   /** Skips the alpine meadow (and its early wolf) for the best ordinary one. */
   safe: boolean
   rand: () => number
-  /** Point held since the last decision, and when it was decided. */
+  /** Spot last tapped, and when it was decided. */
   held: Vec | null
   decidedAt: number
   /** Thumb lifted for a whistle tap until this time. */
@@ -32,14 +32,15 @@ export function createThumbBot(seed: number, style: BotStyle = 'careful', margin
   return { careful: style !== 'naive', safe: style === 'safe', margin: margin ?? (style === 'greedy' ? -2 : style === 'naive' ? 5 : 12), rand: seeded(seed ^ 0x5eed), held: null, decidedAt: -1, liftedUntil: 0, phase: 'out', insideSince: 0 }
 }
 
-const REACTION = 0.25
-/** How far ahead of the shepherd the thumb sits on screen, in world metres. */
-const REACH = 6
+const REACTION = 0.5
+/** A new goal this far from the current destination is worth another tap. */
+const RETAP = 3
 
 export function thumbInput(bot: ThumbBot, state: DayState): DayInput {
   const t = state.time
-  if (t < bot.liftedUntil) return { target: null, dir: null, whistle: false, sendDog: null }
-  if (bot.held && t - bot.decidedAt < REACTION && state.started) return { target: bot.held, dir: null, whistle: false, sendDog: null }
+  const idle: DayInput = { target: null, dir: null, whistle: false, sendDog: null }
+  if (t < bot.liftedUntil) return idle
+  if (t - bot.decidedAt < REACTION && state.started) return idle
   bot.decidedAt = t
   const { shepherd, flock, valley } = state
   const gate = { x: (valley.gate.x0 + valley.gate.x1) / 2, y: valley.gate.y }
@@ -60,9 +61,9 @@ export function thumbInput(bot: ThumbBot, state: DayState): DayInput {
   if (bot.careful) {
     // A sheep being driven off: go and get it. Otherwise walk at a wolf closing on the flock.
     const herder = state.wolves.find((w) => w.state === 'herding' && Math.hypot(w.x - shepherd.x, w.y - shepherd.y) < 30)
-    if (herder) return hold(bot, shepherd, state.sheep[herder.target], 1)
+    if (herder) return chase(state, herder.id)
     const wolf = state.wolves.find((w) => w.state === 'stalking' && Math.hypot(w.x - flock.x, w.y - flock.y) < 18 && Math.hypot(w.x - shepherd.x, w.y - shepherd.y) < 30)
-    if (wolf) return hold(bot, shepherd, wolf, 1)
+    if (wolf) return chase(state, wolf.id)
   }
   switch (bot.phase) {
     case 'out':
@@ -96,15 +97,26 @@ export function thumbInput(bot: ThumbBot, state: DayState): DayInput {
       break
     }
   }
-  return hold(bot, shepherd, goal, 1)
+  return tap(bot, state, goal)
 }
 
-function hold(bot: ThumbBot, shepherd: Vec, goal: Vec, jitter: number): DayInput {
-  const dx = goal.x - shepherd.x
-  const dy = goal.y - shepherd.y
-  const d = Math.hypot(dx, dy)
-  const reach = Math.min(REACH, d)
-  const target = d < 0.5 ? { x: shepherd.x, y: shepherd.y } : { x: shepherd.x + (dx / d) * reach + (bot.rand() - 0.5) * jitter, y: shepherd.y + (dy / d) * reach + (bot.rand() - 0.5) * jitter }
-  bot.held = target
-  return { target, dir: null, whistle: false, sendDog: null }
+function chase(state: DayState, wolf: number): DayInput {
+  if (state.shepherd.chase === wolf) return { target: null, dir: null, whistle: false, sendDog: null }
+  return { target: null, dir: null, whistle: false, sendDog: null, chase: wolf }
+}
+
+/** Taps the goal if it differs from where the shepherd is already going; `goal === shepherd` means stop. */
+function tap(bot: ThumbBot, state: DayState, goal: Vec): DayInput {
+  const { shepherd } = state
+  const none: DayInput = { target: null, dir: null, whistle: false, sendDog: null }
+  if (goal === shepherd) {
+    if (!shepherd.dest && shepherd.chase < 0 && state.started) return none
+    bot.held = { x: shepherd.x, y: shepherd.y }
+    return { ...none, goto: bot.held }
+  }
+  const current = shepherd.dest
+  if (current && shepherd.chase < 0 && Math.hypot(goal.x - current.x, goal.y - current.y) < RETAP) return none
+  if (!current && Math.hypot(goal.x - shepherd.x, goal.y - shepherd.y) < RETAP) return none
+  bot.held = { x: goal.x + (bot.rand() - 0.5) * 1.5, y: goal.y + (bot.rand() - 0.5) * 1.5 }
+  return { ...none, goto: bot.held }
 }
