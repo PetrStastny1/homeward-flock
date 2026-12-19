@@ -1,10 +1,30 @@
 # Status: Homeward Flock prototype
 
-Updated 2026-12-19 (rework round v2 on branch `prototype-v2`, after Petr played round 1).
+Updated 2026-12-19 (v3 on branch `prototype-v2`: readable characters, glTF models, a bigger valley; after Petr played v2 on his iPhone).
 
 - **Goal:** a 2–3 day prototype of one day on the pasture, to decide go/kill against the critic's conditions in /home/claude/research/pastyr-posudek.md (section B.6, point 7).
 - **Repo:** local only, /home/claude/homeward-flock. `main` holds the initial commit; round 1 is on `prototype`, the v2 rework on `prototype-v2`. No remote, no push, no deploy.
-- **Run:** `npm run dev`, then open the printed URL. `?lang=cs|en`, `?sheep=40` (flock size override), `?test` (hooks for tools), `?manual` (stepped clock for captures).
+- **Run:** `npm run dev`, then open the printed URL. `?lang=cs|en`, `?sheep=40` (flock size override), `?test` (hooks for tools), `?manual` (stepped clock for captures), `?procedural` (skip the glTF characters).
+
+## v3 (Petr's feedback on v2, played on an iPhone)
+
+Petr: "the wolf looks like a red circle, not a wolf"; "the playing field is small, at the edge there was no graphics"; "overall the art looks the same".
+
+- **Readable at phone size.** Default camera 28 m in portrait (was 34), and the figures are drawn larger than their logic size (`src/game/render3d/scale.ts`: sheep 1.3, shepherd 1.35, dog 1.5, wolf 1.8). Pinch (two fingers) and the scroll wheel or +/− zoom between 0.72× and 1.6× of that distance; a pinch never taps or steers. Tap hit tests scale with the figures.
+- **Animated glTF characters (CC0, Quaternius; THIRD_PARTY_NOTICES.md).** Wolf (walk, run, idle, hit, attack), a black-and-white sheepdog made from the Shiba Inu (curled tail high, smaller), and the shepherd from Quaternius' animated man (idle, walk, run; the sword slash is scrubbed in step with the logic's crook swing) with our valašský hat and crook on his head and hand bones. All recoloured and drawn with the game's toon material and rim. `public/models/*.glb`, meshopt-compressed, 0.95 MB together; they stream in after the first frame and the procedural rigs stand in until then (or for good if loading fails).
+- **Wolves read body first, red second.** Darker grey coat, pale belly and muzzle, unlit amber eyes (and a small glow at dusk); the red is a thin rim on the model (rim power 4.5) and a thin, faint ring on the ground (was a thick ring and a big glow). Off screen: a red wolf-head marker at the edge (was eyes); zoomed far out, a small wolf-head badge floats over a wolf drawn under 26 px.
+- **No pink wool at dusk.** The dusk sun stays amber and turns to a neutral moonlight (no magenta); shorn wool is a neutral grey-cream.
+- **A bigger valley, never an empty edge.** 200 × 260 m (2.2× the area). The v2 valley is the core at (40, 60), so meadows, pen and the wolves' timing play as tuned. Round it: a meandering stream across the top with two plank bridges (sheep, dog and shepherd cross only there; paths route over them) and a high pasture beyond it, rocky outcrops and side meadows left and right, and woodland groves on the old forest lines (trunks are obstacles; the wolves wait and come out there). Outside the valley a dense forest wall on all four sides (full trees in the front rows, a 30-triangle LOD behind, one instanced mesh per side and detail), hills beyond, and a ring of snow-capped mountains for the title shot.
+
+### Kill criteria, re-checked for v3
+
+| | Result |
+|---|---|
+| (b) day 3 on 390×844, one thumb, ≥ 80 % home | **Pass.** Careful thumb bot with real touch taps in the production build (`tools/capture/thumb-browser.ts`, new camera and hit tests): day 1 19/20 (95 %), day 2 23/26 (88 %), day 3 32/32. Logic, 30 runs × 3 days (`npm run sim`): careful day 3 99 % mean (min 91 %), naive 93 % (min 81 %, 30/30 ≥ 80 %), late with zero slack 92 % mean, 28/30 runs ≥ 80 %, safe 100 %. |
+| (c) 60 fps with 40 sheep | **CPU fine, triangles up.** `tools/capture/perf.ts` at 390×844, 40 sheep, 3 wolves, dusk: game JS 1.09 ms per frame (logic 0.36, scene 0.56, HUD 0.17), 63 draw calls, about 463 k triangles (v2: 270 k; the forest wall and the bigger grass field). The forest is cut into 50 m instanced stretches so off-screen ones are culled; next cuts if a phone struggles: chunk the grass tufts the same way, fewer front-row spruces. Still no real-device fps. |
+| (a) the first minute is fun | **Needs Petr again.** |
+
+Still open from this round: the sheep are procedural (no good CC0 animated sheep reachable; see LOG); the pen at dusk stays warm because of the lantern light; `?test` hooks still on in production builds.
 
 ## Rework v2 (Petr's feedback on round 1)
 

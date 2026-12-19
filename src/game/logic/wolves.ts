@@ -1,4 +1,4 @@
-import { DOG_SCARE, DUSK_AT, FOREST_MARGIN, PRIZE_WOLF_AT, HERD_SECONDS, HOME_MEADOW_RADIUS, PEN, RESCUE_REACH, SHEPHERD_SCARE, WOLF_CATCH, WOLF_FLEE_SPEED, WOLF_LUNGE, WOLF_LUNGE_SPEED, WOLF_REST, WOLF_SPEED, WOLF_STAGGER, WOLF_WARNING } from './config.ts'
+import { DOG_SCARE, DUSK_AT, WOODS, PRIZE_WOLF_AT, HERD_SECONDS, HOME_MEADOW_RADIUS, PEN, RESCUE_REACH, SHEPHERD_SCARE, WOLF_CATCH, WOLF_FLEE_SPEED, WOLF_LUNGE, WOLF_LUNGE_SPEED, WOLF_REST, WOLF_SPEED, WOLF_STAGGER, WOLF_WARNING } from './config.ts'
 import type { DayEvent, DayState, Wolf } from './day.ts'
 import { boltSheep } from './flock.ts'
 import type { Vec } from './vec.ts'
@@ -12,25 +12,24 @@ const DEN_AHEAD = 22
  * from different sides. The den is on the forest edge, where the eyes show for the warning.
  */
 export function denFor(state: DayState, rank: number): Vec {
-  const { flock, valley } = state
+  const { flock } = state
   // A little ahead of the flock on its way home, so wolves cut across the route instead of trailing behind it.
-  const y = Math.min(DEN_LOWEST, Math.max(FOREST_MARGIN + 4, flock.y + DEN_AHEAD))
-  const x = Math.min(valley.width - FOREST_MARGIN - 4, Math.max(FOREST_MARGIN + 4, flock.x))
+  const y = Math.min(DEN_LOWEST, Math.max(WOODS.y0 + 5, flock.y + DEN_AHEAD))
+  const x = Math.min(WOODS.x1 - 5, Math.max(WOODS.x0 + 5, flock.x))
   const edges = [
-    { x: FOREST_MARGIN - 1, y },
-    { x: valley.width - FOREST_MARGIN + 1, y },
-    { x, y: FOREST_MARGIN - 1 },
+    { x: WOODS.x0, y },
+    { x: WOODS.x1, y },
+    { x, y: WOODS.y0 },
   ].sort((a, b) => Math.hypot(a.x - flock.x, a.y - flock.y) - Math.hypot(b.x - flock.x, b.y - flock.y))
   return edges[rank % edges.length]
 }
 
-/** Forest edge point nearest the alpine meadow, where its early wolf comes out. */
-function prizeDen(state: DayState, prize: Vec): Vec {
-  const { valley } = state
+/** Woodland edge point nearest the alpine meadow, where its early wolf comes out. */
+function prizeDen(prize: Vec): Vec {
   const edges = [
-    { x: FOREST_MARGIN - 1, y: prize.y },
-    { x: valley.width - FOREST_MARGIN + 1, y: prize.y },
-    { x: prize.x, y: FOREST_MARGIN - 1 },
+    { x: WOODS.x0, y: prize.y },
+    { x: WOODS.x1, y: prize.y },
+    { x: prize.x, y: WOODS.y0 },
   ]
   return edges.reduce((a, b) => (Math.hypot(b.x - prize.x, b.y - prize.y) < Math.hypot(a.x - prize.x, a.y - prize.y) ? b : a))
 }
@@ -51,7 +50,7 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
   const prize = state.valley.patches.find((p) => p.prize)
   if (prize && !state.prizeWolf && state.time >= state.length * PRIZE_WOLF_AT && Math.hypot(state.flock.x - prize.x, state.flock.y - prize.y) < prize.r + 12 && state.flock.out > 0) {
     state.prizeWolf = true
-    spawn(state, prizeDen(state, prize), events)
+    spawn(state, prizeDen(prize), events)
   }
   const fenced = state.upgrades.includes('fence')
   const gateX = (state.valley.gate.x0 + state.valley.gate.x1) / 2
@@ -94,7 +93,7 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
           events.push({ type: 'wolfScared', wolf: wolf.id })
         } else if (Math.hypot(prey.x - wolf.x, prey.y - wolf.y) < WOLF_CATCH) {
           // Nobody is hurt: the wolf cuts the sheep off and drives it towards the forest, where it hides till dawn.
-          boltSheep(state, prey, wolf.x, wolf.y, events)
+          boltSheep(prey, wolf.x, wolf.y, events)
           wolf.state = 'herding'
           wolf.timer = 0
         }
@@ -143,7 +142,7 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
           break
         }
         // Into the trees, a few metres past the edge it came from.
-        const hide = hideout(state, wolf.den)
+        const hide = hideout(wolf.den)
         moveWolf(wolf, hide.x, hide.y, WOLF_FLEE_SPEED, dt)
         if (Math.hypot(hide.x - wolf.x, hide.y - wolf.y) < 1.5) {
           wolf.state = 'waiting'
@@ -186,9 +185,9 @@ const SWING_SECONDS = 0.55
 const HIT_SECONDS = 0.7
 const HIT_DASH = 0.45
 
-function hideout(state: DayState, den: Vec): Vec {
-  if (den.x < FOREST_MARGIN + 2) return { x: den.x - 9, y: den.y }
-  if (den.x > state.valley.width - FOREST_MARGIN - 2) return { x: den.x + 9, y: den.y }
+function hideout(den: Vec): Vec {
+  if (den.x < WOODS.x0 + 3) return { x: den.x - 9, y: den.y }
+  if (den.x > WOODS.x1 - 3) return { x: den.x + 9, y: den.y }
   return { x: den.x, y: den.y - 9 }
 }
 

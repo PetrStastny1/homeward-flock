@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { SHEPHERD_SCARE } from './config.ts'
+import { CORE, SHEPHERD_SCARE } from './config.ts'
 import { createDay, NO_INPUT, step, type DayEvent, type DayInput, type DayState } from './day.ts'
 import { clearLine, findPath } from './path.ts'
 
@@ -34,7 +34,7 @@ test('a tap sends the shepherd to the spot, where he stops; a tap on himself sto
   run(state, 10)
   assert.ok(Math.hypot(state.shepherd.x - goal.x, state.shepherd.y - goal.y) < 0.6)
   assert.equal(state.shepherd.dest, null)
-  run(state, 1 / 60, () => ({ ...NO_INPUT, goto: { x: 30, y: 40 } }))
+  run(state, 1 / 60, () => ({ ...NO_INPUT, goto: { x: 30 + CORE.x, y: 40 + CORE.y } }))
   run(state, 1)
   run(state, 1 / 60, () => ({ ...NO_INPUT, goto: { x: state.shepherd.x, y: state.shepherd.y } }))
   assert.equal(state.shepherd.dest, null)
@@ -49,8 +49,8 @@ test('a tap on a wolf: the shepherd goes after it, the crook lands and the wolf 
   wolf.state = 'stalking'
   wolf.x = state.shepherd.x + 14
   wolf.y = state.shepherd.y - 14
-  state.dogs[0].x = 10
-  state.dogs[0].y = 20
+  state.dogs[0].x = 10 + CORE.x
+  state.dogs[0].y = 20 + CORE.y
   const events = run(state, 1 / 60, () => ({ ...NO_INPUT, chase: wolf.id }))
   events.push(...run(state, 6))
   assert.ok(events.some((e) => e.type === 'bonk' && e.wolf === wolf.id))

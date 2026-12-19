@@ -3,12 +3,32 @@
 /** Logic runs on a fixed step so a seed and an input stream replay exactly. */
 export const STEP = 1 / 60
 
-export const VALLEY_WIDTH = 120
-export const VALLEY_LENGTH = 200
+/**
+ * The valley (v3: about 2.2× the area of v2). The day's play happens in the core, the v2 valley, which sits
+ * at CORE inside it, so the walk from the meadows to the pen is unchanged. Round it are new zones: a stream
+ * with two bridges and a high pasture beyond it at the top, rocky outcrops and side meadows left and right.
+ */
+export const VALLEY_WIDTH = 200
+export const VALLEY_LENGTH = 260
+/** Where the v2 valley's (0, 0) sits in the v3 valley. */
+export const CORE = { x: 40, y: 60 } as const
+/** Shifts a point given in the v2 valley's coordinates into the v3 valley. */
+const core = (p: { x: number; y: number; r: number; quality: number }) => ({ ...p, x: p.x + CORE.x, y: p.y + CORE.y })
+/** The stream across the top of the valley: its centre line wanders round this depth; half its width. */
+export const STREAM_Y = 34
+export const STREAM_HALF = 1.8
+/** Bridges over the stream, x of their middle, and their walkable width. */
+export const BRIDGES = [62, 142] as const
+export const BRIDGE_WIDTH = 5
 /** Grass is a grid of tiles, not blades: cheap to graze, cheap to draw. */
 export const TILE = 2
 /** Forest margin along the sides and the top: sheep are kept out of it, wolves come from it. */
 export const FOREST_MARGIN = 7
+/**
+ * Open woodland round the core: groves of trees (walkable between them) where the wolves wait and come out,
+ * on the lines where the v2 valley's forest edge was, so the wolves' timing is as tuned in v2.
+ */
+export const WOODS = { x0: CORE.x + FOREST_MARGIN - 1, x1: CORE.x + 120 - FOREST_MARGIN + 1, y0: CORE.y + FOREST_MARGIN - 1 } as const
 
 /** One day on the pasture, real seconds. The sun arc is this clock. */
 export const DAY_SECONDS = 100
@@ -81,7 +101,7 @@ export const WOLF_STAGGER = 1.5
 export const PRIZE_WOLF_AT = 0.3
 
 /** The pen (salaš ohrada) at the bottom of the valley; the gate is in its far fence. */
-export const PEN = { x0: 47, x1: 73, y0: 178, y1: 194 }
+export const PEN = { x0: 47 + CORE.x, x1: 73 + CORE.x, y0: 178 + CORE.y, y1: 194 + CORE.y }
 export const GATE_WIDTH = 8
 export const GATE_WIDTH_FENCED = 13
 /** With the fence upgrade wolves keep out of the fenced home meadow around the gate. */
@@ -126,11 +146,11 @@ export const DAYS: readonly DayRecipe[] = [
     rocks: 9,
     baseQuality: 0.16,
     woolTarget: 11,
-    prize: { x: 100, y: 62, r: 9, quality: 1.8 },
+    prize: core({ x: 100, y: 62, r: 9, quality: 1.8 }),
     patches: [
-      { x: 62, y: 132, r: 13, quality: 0.55 },
-      { x: 36, y: 92, r: 12, quality: 1 },
-      { x: 88, y: 104, r: 10, quality: 0.75 },
+      core({ x: 62, y: 132, r: 13, quality: 0.55 }),
+      core({ x: 36, y: 92, r: 12, quality: 1 }),
+      core({ x: 88, y: 104, r: 10, quality: 0.75 }),
     ],
   },
   {
@@ -139,11 +159,11 @@ export const DAYS: readonly DayRecipe[] = [
     rocks: 12,
     baseQuality: 0.14,
     woolTarget: 15,
-    prize: { x: 20, y: 46, r: 9, quality: 1.8 },
+    prize: core({ x: 20, y: 46, r: 9, quality: 1.8 }),
     patches: [
-      { x: 70, y: 138, r: 11, quality: 0.42 },
-      { x: 82, y: 66, r: 13, quality: 1 },
-      { x: 30, y: 98, r: 10, quality: 0.7 },
+      core({ x: 70, y: 138, r: 11, quality: 0.42 }),
+      core({ x: 82, y: 66, r: 13, quality: 1 }),
+      core({ x: 30, y: 98, r: 10, quality: 0.7 }),
     ],
   },
   {
@@ -152,11 +172,11 @@ export const DAYS: readonly DayRecipe[] = [
     rocks: 15,
     baseQuality: 0.12,
     woolTarget: 19,
-    prize: { x: 102, y: 50, r: 9, quality: 1.8 },
+    prize: core({ x: 102, y: 50, r: 9, quality: 1.8 }),
     patches: [
-      { x: 44, y: 128, r: 10, quality: 0.42 },
-      { x: 56, y: 40, r: 15, quality: 1 },
-      { x: 96, y: 80, r: 11, quality: 0.8 },
+      core({ x: 44, y: 128, r: 10, quality: 0.42 }),
+      core({ x: 56, y: 40, r: 15, quality: 1 }),
+      core({ x: 96, y: 80, r: 11, quality: 0.8 }),
     ],
   },
 ]

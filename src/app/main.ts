@@ -6,6 +6,7 @@ import { buyUpgrade, completeDay, lambsAfter, NEW_PROGRESS } from '../game/logic
 import { Sound } from '../game/feedback/audio.ts'
 import { loadSave, writeSave, type Saved } from '../game/storage/save.ts'
 import type { Pasture } from '../game/render3d/pasture.ts'
+import { SHEPHERD_SCALE, WOLF_SCALE } from '../game/render3d/scale.ts'
 import { Hud } from '../ui/hud.ts'
 import { dayIntro, noWebglScreen, pauseScreen, resultScreen, shopScreen, titleScreen } from '../ui/screens.ts'
 import { currentLocale, detectLocale, setLocale } from '../i18n/i18n.ts'
@@ -41,6 +42,13 @@ let endingFor = 0
 let view = { x: day.shepherd.x, y: day.shepherd.y }
 /** Capture tools can pull the camera in for close-ups (?test only). */
 let captureZoom = 1
+/** The player's zoom: pinch (touch) or scroll wheel and +/− (desktop); multiplies the camera distance. */
+let userZoom = 1
+const ZOOM_MIN = 0.72
+const ZOOM_MAX = 1.6
+function setZoom(z: number): void {
+  userZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z))
+}
 let captureLook: { x: number; y: number } | null = null
 /** Main-thread milliseconds spent by the game, split so a frame's cost can be judged apart from catch-up steps. */
 const frameCost = { ms: 0, frames: 0, logicMs: 0, steps: 0, renderMs: 0, drawMs: 0, hudMs: 0 }
@@ -57,6 +65,13 @@ interface Finger {
 }
 const fingers = new Map<number, Finger>()
 const keys = new Set<string>()
+/** Two fingers down: a pinch zooms the camera; neither finger taps or steers until both are lifted. */
+let pinch: { distance: number; zoom: number } | null = null
+const pinchedFingers = new Set<number>()
+function fingerSpread(): number {
+  const [a, b] = [...fingers.values()]
+  return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))
+}
 let pendingWhistle = false
 let pendingGoto: { x: number; y: number } | null = null
 let pendingChase: number | null = null
@@ -97,6 +112,7 @@ function onShepherd(x: number, y: number): boolean {
   if (!pasture) return false
   const sh = day.shepherd
   return [0.3, 1.1, 1.9].some((lift) => {
+    lift *= SHEPHERD_SCALE
     const p = pasture!.toScreen(sh.x, sh.y, innerWidth, innerHeight, lift)
     return Math.hypot(p.x - x, p.y - y) < HIT_SHEPHERD
   })
@@ -108,7 +124,7 @@ function wolfAt(x: number, y: number): number | null {
   let bestD = HIT_WOLF
   for (const w of day.wolves) {
     if (w.state === 'waiting' || w.state === 'fleeing') continue
-    const p = pasture.toScreen(w.x, w.y, innerWidth, innerHeight, 0.7)
+    const p = pasture.toScreen(w.x, w.y, innerWidth, innerHeight, 0.6 * WOLF_SCALE)
     const d = Math.hypot(p.x - x, p.y - y)
     if (d < bestD) {
       bestD = d
@@ -148,6 +164,11 @@ canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault()
   canvas.setPointerCapture(e.pointerId)
   fingers.set(e.pointerId, { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, downAt: performance.now() })
+  if (fingers.size === 2) {
+    pinch = { distance: fingerSpread(), zoom: userZoom }
+    steering = null
+    for (const id of fingers.keys()) pinchedFingers.add(id)
+  }
 })
 canvas.addEventListener('pointermove', (e) => {
   if (pasture && mode === 'day' && e.pointerType === 'mouse') pasture.hover = pasture.toWorld(e.clientX, e.clientY, innerWidth, innerHeight)
@@ -155,6 +176,11 @@ canvas.addEventListener('pointermove', (e) => {
   if (!f) return
   f.x = e.clientX
   f.y = e.clientY
+  if (pinch && fingers.size === 2) {
+    setZoom((pinch.zoom * pinch.distance) / fingerSpread())
+    return
+  }
+  if (pinchedFingers.has(e.pointerId)) return
   if (steering === null && Math.hypot(f.x - f.startX, f.y - f.startY) >= TAP_MOVE) steering = e.pointerId
 })
 canvas.addEventListener('pointerleave', () => {
@@ -165,6 +191,10 @@ for (const type of ['pointerup', 'pointercancel'] as const) {
     const f = fingers.get(e.pointerId)
     if (!f) return
     fingers.delete(e.pointerId)
+    if (pinchedFingers.delete(e.pointerId)) {
+      if (fingers.size < 2) pinch = null
+      return
+    }
     const wasSteering = steering === e.pointerId
     if (wasSteering) steering = null
     const quick = performance.now() - f.downAt < TAP_MS * 2 && Math.hypot(f.x - f.startX, f.y - f.startY) < TAP_MOVE
@@ -174,7 +204,7 @@ for (const type of ['pointerup', 'pointercancel'] as const) {
 
 /** Holding still on the ground (no drag) also steers after a moment: the quick move. */
 function promoteHolds(): void {
-  if (steering !== null) return
+  if (steering !== null || pinch || pinchedFingers.size) return
   const nowMs = performance.now()
   for (const f of fingers.values()) {
     if (nowMs - f.downAt >= TAP_MS * 2) {
@@ -184,6 +214,15 @@ function promoteHolds(): void {
   }
 }
 canvas.addEventListener('contextmenu', (e) => e.preventDefault())
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    if (mode !== 'day' && mode !== 'paused') return
+    e.preventDefault()
+    setZoom(userZoom * Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.004))
+  },
+  { passive: false },
+)
 addEventListener('touchmove', (e) => e.target instanceof Element && e.target.closest('.panel') ? undefined : e.preventDefault(), { passive: false })
 
 const MOVE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyA', 'KeyS', 'KeyD'])
@@ -200,12 +239,15 @@ addEventListener('keydown', (e) => {
   } else if (e.code === 'Space') {
     e.preventDefault()
     pendingWhistle = true
-  }
+  } else if (e.code === 'Equal' || e.code === 'NumpadAdd') setZoom(userZoom / 1.15)
+  else if (e.code === 'Minus' || e.code === 'NumpadSubtract') setZoom(userZoom * 1.15)
 })
 addEventListener('keyup', (e) => keys.delete(e.code))
 addEventListener('blur', () => {
   keys.clear()
   fingers.clear()
+  pinchedFingers.clear()
+  pinch = null
   steering = null
   if (mode === 'day') pause()
 })
@@ -317,6 +359,8 @@ function pause(): void {
   mode = 'paused'
   keys.clear()
   fingers.clear()
+  pinchedFingers.clear()
+  pinch = null
   steering = null
   show(
     pauseScreen(saved.sound, {
@@ -493,7 +537,7 @@ function frame(now: number): void {
   if (pasture) {
     pasture.selected = selected && mode === 'day'
     if (!pasture.selected) pasture.hover = null
-    pasture.aim(view, portrait, (mode === 'title' ? 1.15 : 1) * captureZoom, mode === 'title' ? 1.12 : 0.98)
+    pasture.aim(view, portrait, (mode === 'title' ? 1.4 : userZoom) * captureZoom, mode === 'title' ? 1.12 : 0.98)
     const renderStart = performance.now()
     pasture.render(day, now / 1000, reducedMotion.matches)
     const hudStart = performance.now()
@@ -515,6 +559,12 @@ async function boot(): Promise<void> {
   }
   pasture = new module.Pasture(canvas, manualClock)
   resize()
+  // The animated glTF characters stream in after the first frame; the procedural figures stand in until then.
+  if (!params.has('procedural'))
+    module
+      .loadCharacterModels(import.meta.env.BASE_URL)
+      .then((models) => pasture?.useModels(models))
+      .catch((error: unknown) => console.warn('Characters did not load; keeping the procedural figures.', error))
   goTitle()
   if (hooks) {
     Object.assign(window, {
@@ -529,6 +579,8 @@ async function boot(): Promise<void> {
         zoom: (z: number) => {
           captureZoom = z
         },
+        userZoom: () => userZoom,
+        modelsReady: () => pasture!.modelsInUse,
         look: (at: { x: number; y: number } | null) => {
           captureLook = at
         },

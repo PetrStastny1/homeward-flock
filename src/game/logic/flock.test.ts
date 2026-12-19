@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createThumbBot, thumbInput } from './bot.ts'
-import { DOG_SCARE, HERD_SECONDS, NIGHT_GRACE, WOLF_WARNING } from './config.ts'
+import { CORE, DOG_SCARE, HERD_SECONDS, NIGHT_GRACE, WOLF_WARNING } from './config.ts'
 import { advance, createDay, homeward, NO_INPUT, step, type DayEvent, type DayInput, type DayState } from './day.ts'
 import { flockCentre } from './flock.ts'
 import { grassAt } from './valley.ts'
@@ -55,7 +55,7 @@ test('sheep grow wool on good grass and eat it down', () => {
 test('the flock spreads for grass but keeps apart and does not collapse into a line', () => {
   const state = createDay({ day: 1, seed: 5 })
   state.started = true
-  run(state, 20, walkTo(60, 120))
+  run(state, 20, walkTo(60 + CORE.x, 120 + CORE.y))
   for (let i = 0; i < state.sheep.length; i++) {
     for (let j = i + 1; j < state.sheep.length; j++) {
       const d = Math.hypot(state.sheep[i].x - state.sheep[j].x, state.sheep[i].y - state.sheep[j].y)
@@ -69,8 +69,8 @@ test('a sheep far from the shepherd stops grazing and follows (nobody gets stuck
   const state = createDay({ day: 1, seed: 7 })
   state.started = true
   const s = state.sheep[5]
-  s.x = 20
-  s.y = 60
+  s.x = 20 + CORE.x
+  s.y = 60 + CORE.y
   const start = Math.hypot(s.x - state.shepherd.x, s.y - state.shepherd.y)
   run(state, 12)
   assert.ok(Math.hypot(s.x - state.shepherd.x, s.y - state.shepherd.y) < start - 20)
@@ -128,16 +128,16 @@ test('a caught sheep left to the wolf ends up in the forest (back at dawn, witho
   const wolf = state.wolves[0]
   const prey = state.sheep[2]
   // Far from the shepherd and the dog.
-  prey.x = 100
-  prey.y = 60
+  prey.x = 100 + CORE.x
+  prey.y = 60 + CORE.y
   prey.wentOut = true
-  state.dogs[0].x = 20
-  state.dogs[0].y = 170
+  state.dogs[0].x = 20 + CORE.x
+  state.dogs[0].y = 170 + CORE.y
   wolf.state = 'stalking'
   wolf.target = 2
   wolf.timer = 5
-  wolf.x = 101
-  wolf.y = 60
+  wolf.x = 101 + CORE.x
+  wolf.y = 60 + CORE.y
   const events = run(state, 0.2)
   assert.ok(events.some((e) => e.type === 'bolt' && e.sheep === 2))
   run(state, 15)
@@ -157,8 +157,8 @@ test('nightfall: penned sheep count, those near the gate slip in, the far ones r
   state.sheep[14].x = gateX + 12
   state.sheep[14].y = state.valley.gate.y - 14
   for (const s of state.sheep.slice(15)) {
-    s.x = 30 + s.id
-    s.y = 40
+    s.x = 30 + CORE.x + s.id
+    s.y = 40 + CORE.y
   }
   state.shepherd.x = state.valley.home.x
   state.shepherd.y = state.valley.home.y + 4
@@ -182,16 +182,16 @@ test('a sheep being herded off is saved when the shepherd gets there in time', (
   run(state, 0.1)
   const wolf = state.wolves[0]
   const prey = state.sheep[4]
-  prey.x = 60
-  prey.y = 80
+  prey.x = 60 + CORE.x
+  prey.y = 80 + CORE.y
   prey.wentOut = true
-  state.dogs[0].x = 60
-  state.dogs[0].y = 190
+  state.dogs[0].x = 60 + CORE.x
+  state.dogs[0].y = 190 + CORE.y
   wolf.state = 'stalking'
   wolf.target = 4
   wolf.timer = 5
-  wolf.x = 61
-  wolf.y = 80
+  wolf.x = 61 + CORE.x
+  wolf.y = 80 + CORE.y
   run(state, 0.1)
   assert.equal(prey.state, 'bolting')
   assert.equal(wolf.state, 'herding')
@@ -207,7 +207,7 @@ test('a sheep being herded off is saved when the shepherd gets there in time', (
 test('the lantern says when it is time to head home', () => {
   const state = createDay({ day: 1, seed: 19 })
   state.started = true
-  state.flock = { x: 60, y: 30, spread: 4, out: 20 }
+  state.flock = { x: 60 + CORE.x, y: 30 + CORE.y, spread: 4, out: 20 }
   state.time = 10
   assert.equal(homeward(state), 'ok')
   state.time = state.length - 40

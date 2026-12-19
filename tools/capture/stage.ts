@@ -10,6 +10,8 @@ const page = await browser.newPage({ viewport: { width: Number(w), height: Numbe
 page.on('pageerror', (e) => console.log('pageerror:', e.message))
 await page.goto(`${base}?manual&test&lang=en`)
 await page.waitForFunction(() => 'captureFrame' in window)
+// The glTF characters load after boot (older builds have no hook: go on at once).
+await page.waitForFunction(() => (window as any).homeward?.modelsReady?.() ?? true, undefined, { timeout: 20000 }).catch(() => console.log('characters not loaded'))
 let now = 1000
 const step = async (n: number, ms = 1000 / 30) => {
   for (let i = 0; i < n; i++) {

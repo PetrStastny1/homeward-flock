@@ -75,7 +75,7 @@ export function dayIntro(day: number, sheep: number, lambs: number, wolves: numb
   if (lambs > 0) row.append(el('span', '', t('lambs', { n: lambs })))
   const wolfRow = el('span', 'row')
   wolfRow.setAttribute('aria-label', t('wolves'))
-  for (let i = 0; i < wolves; i++) wolfRow.append(icon('eyes'))
+  for (let i = 0; i < wolves; i++) wolfRow.append(icon('wolfHead'))
   row.append(wolfRow)
   box.append(row)
   root.append(box)

@@ -22,6 +22,9 @@ function arcPath(from: number, to: number): string {
  * fleece on the pasture is worth right now. Markers at the screen edge point at wolves and, from golden
  * hour, at home.
  */
+/** A wolf drawn shorter than this (px) on screen gets a badge over it. */
+const TINY_WOLF_PX = 26
+
 export class Hud {
   readonly root: HTMLElement
   readonly whistle: HTMLButtonElement
@@ -123,7 +126,7 @@ export class Hud {
     }
   }
 
-  private marker(kind: 'wolf' | 'home', iconName: 'eyes' | 'lantern'): HTMLElement {
+  private marker(kind: 'wolf' | 'home', iconName: 'wolfHead' | 'lantern'): HTMLElement {
     const m = document.createElement('div')
     m.className = `marker ${kind}`
     const pointer = document.createElement('div')
@@ -170,9 +173,9 @@ export class Hud {
     this.whistle.style.setProperty('--ready', `${1 - state.whistle.cooldown / WHISTLE_COOLDOWN}`)
     this.whistle.toggleAttribute('data-cooling', cooling)
 
-    // Wolves: a ring round the eyes when on screen, an edge marker pointing at them when not.
+    // Wolves: a ring round the eyes in the woods, a red wolf-head marker at the edge when off screen.
     state.wolves.forEach((wolf, i) => {
-      while (this.wolfMarkers.length <= i) this.wolfMarkers.push(this.marker('wolf', 'eyes'))
+      while (this.wolfMarkers.length <= i) this.wolfMarkers.push(this.marker('wolf', 'wolfHead'))
       const m = this.wolfMarkers[i]
       if (wolf.state !== 'warning' && wolf.state !== 'stalking' && wolf.state !== 'herding') {
         m.hidden = true
@@ -180,7 +183,12 @@ export class Hud {
       }
       // A sheep being driven off gets a red ring: the few seconds to go and fetch it.
       m.classList.toggle('herding', wolf.state === 'herding')
-      this.place(m, pasture.toScreen(wolf.x, wolf.y, width, height, 1), width, height, wolf.state !== 'stalking')
+      // Zoomed far out a wolf is only a few pixels tall: then a wolf-head badge sits over it too.
+      const feet = pasture.toScreen(wolf.x, wolf.y, width, height, 0)
+      const head = pasture.toScreen(wolf.x, wolf.y, width, height, 2)
+      const tiny = Math.abs(feet.y - head.y) < TINY_WOLF_PX
+      m.classList.toggle('tiny', tiny)
+      this.place(m, tiny ? head : pasture.toScreen(wolf.x, wolf.y, width, height, 1), width, height, wolf.state !== 'stalking' || tiny)
     })
     const late = homeward(state)
     if (f >= GOLDEN_AT || late !== 'ok') {

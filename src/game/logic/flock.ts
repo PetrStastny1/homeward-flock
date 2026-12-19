@@ -1,7 +1,7 @@
 import {
   DOG_FEAR,
   EAT_RATE,
-  FOREST_MARGIN,
+  WOODS,
   GRAZE_MIN,
   HERD_SPEED,
   PEN,
@@ -64,13 +64,13 @@ function insidePen(x: number, y: number): boolean {
 }
 
 /** Nearest point in the forest, where a bolting sheep hides until morning. */
-function forestRefuge(state: DayState, s: Sheep, fromX: number, fromY: number): { x: number; y: number } {
+function forestRefuge(s: Sheep, fromX: number, fromY: number): { x: number; y: number } {
   const awayX = s.x - fromX
   const awayY = s.y - fromY
   const options = [
-    { x: FOREST_MARGIN - 3, y: s.y },
-    { x: state.valley.width - FOREST_MARGIN + 3, y: s.y },
-    { x: s.x, y: FOREST_MARGIN - 3 },
+    { x: WOODS.x0 - 3, y: s.y },
+    { x: WOODS.x1 + 3, y: s.y },
+    { x: s.x, y: WOODS.y0 - 3 },
   ]
   let best = options[0]
   let bestScore = Infinity
@@ -88,10 +88,10 @@ function forestRefuge(state: DayState, s: Sheep, fromX: number, fromY: number): 
   return best
 }
 
-export function boltSheep(state: DayState, s: Sheep, fromX: number, fromY: number, events: DayEvent[]): void {
+export function boltSheep(s: Sheep, fromX: number, fromY: number, events: DayEvent[]): void {
   s.state = 'bolting'
   s.grazing = false
-  s.bolt = forestRefuge(state, s, fromX, fromY)
+  s.bolt = forestRefuge(s, fromX, fromY)
   events.push({ type: 'bolt', sheep: s.id })
 }
 

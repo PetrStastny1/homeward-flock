@@ -1,10 +1,13 @@
 import {
   AdditiveBlending,
   BackSide,
+  BufferGeometry,
   CircleGeometry,
   Color,
   DataTexture,
   DirectionalLight,
+  Group,
+  Float32BufferAttribute,
   Fog,
   HemisphereLight,
   IcosahedronGeometry,
@@ -35,27 +38,33 @@ import {
   WebGLRenderer,
   type Texture,
 } from 'three'
-import { DUSK_AT, FOREST_MARGIN, GOLDEN_AT, PEN, TILE } from '../logic/config.ts'
+import { BRIDGE_WIDTH, BRIDGES, DUSK_AT, FOREST_MARGIN, GOLDEN_AT, PEN, STREAM_HALF, TILE, VALLEY_LENGTH, VALLEY_WIDTH } from '../logic/config.ts'
 import { dayFraction, type DayState } from '../logic/day.ts'
 import { seeded } from '../logic/rng.ts'
-import type { Valley } from '../logic/valley.ts'
+import { streamAt, type Valley } from '../logic/valley.ts'
 import {
   beechGeometry,
   bellGeometry,
+  bridgeGeometry,
   bushGeometry,
   fleeceGeometry,
   flowerClumpGeometry,
   flowerGeometry,
   hutGeometry,
   legGeometry,
+  mountainGeometry,
   postGeometry,
   railGeometry,
   rockGeometry,
   sheepHeadGeometry,
+  spruceFarGeometry,
   spruceGeometry,
   tuftGeometry,
 } from './models.ts'
-import { CanineRig, ShepherdRig, dogRig, rimMaterial, wolfRig, type CanineMode, type RimMaterial } from './rigs.ts'
+export { loadCharacterModels } from './characters.ts'
+import { CharacterFactory, type CanineFigure, type CharacterModels, type ShepherdFigure } from './characters.ts'
+import { ShepherdRig, dogRig, rimMaterial, wolfRig, type CanineMode, type RimMaterial } from './rigs.ts'
+import { DOG_SCALE, SHEEP_SCALE, SHEPHERD_SCALE, WOLF_SCALE } from './scale.ts'
 import { barkTexture, eyesTexture, softDot, starTexture } from './textures.ts'
 
 /** Texels per grass tile along each side: enough for flowers and noise, few enough to upload often. */
@@ -66,8 +75,6 @@ const MAX_WOLVES = 4
 const PUFFS = 14
 const PATH_DOTS = 48
 const SWING_SECONDS = 0.55
-/** Characters are drawn a little larger than their logic radius so they read on a phone. */
-const SHEEP_SCALE = 1.12
 
 interface Light {
   at: number
@@ -80,13 +87,16 @@ interface Light {
   hemiPower: number
 }
 
-/** The day's light, keyed by day fraction: fresh morning, gold, then a bright blue dusk (never a dark screen). */
+/**
+ * The day's light, keyed by day fraction: fresh morning, gold, then a bright blue dusk (never a dark screen).
+ * Dusk sun stays amber then turns a neutral moonlight: no magenta in the light, so white wool never goes pink.
+ */
 const LIGHT: readonly Light[] = [
   { at: 0, skyTop: '#8fc3ea', sky: '#e2eef0', sun: '#fff1d8', sunPower: 2.1, hemiSky: '#e8f3ff', hemiGround: '#7d9a58', hemiPower: 1.25 },
   { at: 0.3, skyTop: '#7fbde9', sky: '#d4ecf5', sun: '#fffaf0', sunPower: 2.3, hemiSky: '#eef6ff', hemiGround: '#82a05a', hemiPower: 1.3 },
   { at: GOLDEN_AT, skyTop: '#9cc0e4', sky: '#fbe1b2', sun: '#ffdca0', sunPower: 2.3, hemiSky: '#fff1dc', hemiGround: '#8c9a62', hemiPower: 1.25 },
-  { at: DUSK_AT, skyTop: '#8a9ad6', sky: '#f6c7a8', sun: '#ffd6b8', sunPower: 1.9, hemiSky: '#e9e0ee', hemiGround: '#7c8a78', hemiPower: 1.2 },
-  { at: 0.86, skyTop: '#5f6fb8', sky: '#c3b2dc', sun: '#e6c8d6', sunPower: 1.4, hemiSky: '#d3d4f6', hemiGround: '#6f7f8c', hemiPower: 1.15 },
+  { at: DUSK_AT, skyTop: '#8a9ad6', sky: '#f6c7a8', sun: '#ffe6c6', sunPower: 1.9, hemiSky: '#e8e8ee', hemiGround: '#7c8a78', hemiPower: 1.2 },
+  { at: 0.86, skyTop: '#5f6fb8', sky: '#c3b2dc', sun: '#dcdcec', sunPower: 1.4, hemiSky: '#d6dbf4', hemiGround: '#6f7f8c', hemiPower: 1.15 },
   { at: 1, skyTop: '#3e4d94', sky: '#93a2d8', sun: '#c4ccff', sunPower: 1.05, hemiSky: '#bcc8f4', hemiGround: '#5d6e86', hemiPower: 1.1 },
 ]
 
@@ -125,7 +135,7 @@ const FLOWER_TINTS = FLOWER_HEX.map((c) => new Color(c))
 /** Tuft tints in three's linear space. */
 const TUFT_GOOD = new Color('#7cb85a')
 const TUFT_LUSH = new Color('#5aa548')
-const SHORN = new Color('#e2d5c0')
+const SHORN = new Color('#dcd7cd')
 const FULL = new Color('#ffffff')
 
 /**
@@ -155,6 +165,68 @@ float broad = gNoise(vGround * 0.09) * 0.6 + gNoise(vGround * 0.23) * 0.4;
 float fine = gNoise(vGround * 2.7);
 diffuseColor.rgb *= 0.86 + 0.2 * broad + 0.08 * fine;
 diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.06, 1.02, 0.86), smoothstep(0.55, 0.8, broad) * 0.6);`,
+      )
+  }
+  return material
+}
+
+/** A flat ribbon on the ground along a line, `half` metres to each side (for the stream). */
+function ribbon(line: readonly Vector3[], half: number): BufferGeometry {
+  const positions: number[] = []
+  const index: number[] = []
+  line.forEach((p, i) => {
+    const a = line[Math.max(0, i - 1)]
+    const b = line[Math.min(line.length - 1, i + 1)]
+    const dx = b.x - a.x
+    const dz = b.z - a.z
+    const len = Math.hypot(dx, dz) || 1
+    const nx = -dz / len
+    const nz = dx / len
+    positions.push(p.x + nx * half, 0, p.z + nz * half, p.x - nx * half, 0, p.z - nz * half)
+    if (i > 0) {
+      const k = i * 2
+      index.push(k - 2, k, k - 1, k - 1, k, k + 1)
+    }
+  })
+  const g = new BufferGeometry()
+  g.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  g.setIndex(index)
+  g.computeVertexNormals()
+  // Wound for an upward face whichever way the line runs.
+  if (g.getAttribute('normal').getY(0) < 0) {
+    for (let i = 0; i < index.length; i += 3) [index[i + 1], index[i + 2]] = [index[i + 2], index[i + 1]]
+    g.setIndex(index)
+    g.computeVertexNormals()
+  }
+  return g
+}
+
+/** Moving water: the mottled ground trick with a drifting ripple and a bright glint, one uniform for time. */
+function waterMaterial(time: { value: number }): MeshLambertMaterial {
+  const material = new MeshLambertMaterial({ color: '#5aa7d6', emissive: '#1d4f73', emissiveIntensity: 0.35, transparent: true, opacity: 0.92 })
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.time = time
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float time;
+varying vec2 vGround;
+float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float wNoise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(wHash(i), wHash(i + vec2(1.0, 0.0)), f.x), mix(wHash(i + vec2(0.0, 1.0)), wHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+float ripple = wNoise(vGround * vec2(0.5, 1.3) + vec2(time * 0.8, 0.0)) * 0.6 + wNoise(vGround * 1.7 - vec2(time * 1.3, 0.0)) * 0.4;
+diffuseColor.rgb *= 0.86 + 0.24 * ripple;
+diffuseColor.rgb += vec3(0.5) * smoothstep(0.78, 0.92, ripple);`,
       )
   }
   return material
@@ -213,6 +285,9 @@ export class Pasture {
   private frameNo = 0
 
   private readonly toon: MeshToonMaterial
+  private readonly waterTime = { value: 0 }
+  private readonly waterMaterial = waterMaterial(this.waterTime)
+  private readonly mountainMaterial = new MeshBasicMaterial({ vertexColors: true, fog: false })
   private readonly figure: RimMaterial
   private readonly wolfMaterial: RimMaterial
   private readonly fleece: InstancedMesh
@@ -220,15 +295,18 @@ export class Pasture {
   private readonly legs: InstancedMesh
   private readonly bell: InstancedMesh
   private readonly shadows: InstancedMesh
-  private readonly shepherd: ShepherdRig
-  private readonly ghost: ShepherdRig
+  private shepherd: ShepherdFigure
+  private ghost: ShepherdFigure
+  private readonly ghostMaterial: RimMaterial
+  /** Wolf materials whose red rim pulses: the procedural wolf's, then the glTF wolf's once it is in. */
+  private wolfRims: RimMaterial[] = []
   private readonly selectRing: Mesh
   private readonly destRing: Mesh
   private readonly pathDots: InstancedMesh
   private readonly lanternGlow: Sprite
-  private readonly dogs: CanineRig[] = []
+  private readonly dogs: CanineFigure[] = []
   private readonly dogStill = new Float32Array(MAX_DOGS)
-  private readonly wolves: CanineRig[] = []
+  private readonly wolves: CanineFigure[] = []
   private readonly wolfRings: Mesh[] = []
   private readonly wolfGlows: Mesh[] = []
   private readonly eyes: Sprite[] = []
@@ -261,9 +339,13 @@ export class Pasture {
     this.scene.add(this.hemi, this.sun, this.sun.target, this.valleyGroup, this.penLight)
     this.toon = new MeshToonMaterial({ vertexColors: true, gradientMap: rimMaterial('#000000', 0).gradientMap })
     this.figure = rimMaterial('#fff1d6', 0.28)
-    this.wolfMaterial = rimMaterial('#ff2a14', 1.4)
+    // Thin red edge only: the wolf's body must read first, the enemy red second.
+    this.wolfMaterial = rimMaterial('#ff2a14', 1.1, { power: 4.5 })
+    const wolfEyes = new MeshBasicMaterial({ vertexColors: true })
     const cloak = rimMaterial('#fff1d6', 0.2, { doubleSided: true })
     const ghostMaterial = rimMaterial('#fff3b0', 0.9, { transparent: true, opacity: 0.42 })
+    this.ghostMaterial = ghostMaterial
+    this.wolfRims = [this.wolfMaterial]
 
     // Sky: a gradient dome from the zenith to a hazy horizon that matches the fog.
     this.skyMaterial = new ShaderMaterial({
@@ -294,6 +376,8 @@ export class Pasture {
 
     this.shepherd = new ShepherdRig(this.figure, cloak)
     this.ghost = new ShepherdRig(ghostMaterial, ghostMaterial)
+    this.shepherd.root.scale.setScalar(SHEPHERD_SCALE)
+    this.ghost.root.scale.setScalar(SHEPHERD_SCALE)
     this.ghost.root.visible = false
     this.ghost.root.traverse((o) => (o.renderOrder = 3))
     this.scene.add(this.shepherd.root, this.ghost.root)
@@ -304,7 +388,7 @@ export class Pasture {
       this.scene.add(m)
       return m
     }
-    this.selectRing = flat(0.78, '#ffd75e', 0.95)
+    this.selectRing = flat(0.86, '#ffd75e', 0.9)
     this.destRing = flat(0.7, '#fff6d8', 0.9)
     this.chaseRing = flat(0.82, '#ff3b2a', 0.95)
     this.pathDots = new InstancedMesh(new CircleGeometry(0.16, 10).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: '#fff6d8', transparent: true, opacity: 0.85, depthWrite: false }), PATH_DOTS)
@@ -318,19 +402,20 @@ export class Pasture {
     this.scene.add(this.lanternGlow)
     for (let i = 0; i < MAX_DOGS; i++) {
       const rig = dogRig(this.figure)
+      rig.root.scale.setScalar(DOG_SCALE)
       rig.root.visible = false
       this.dogs.push(rig)
       this.scene.add(rig.root)
     }
     const eyeMap = eyesTexture()
     for (let i = 0; i < MAX_WOLVES; i++) {
-      const rig = wolfRig(this.wolfMaterial)
-      rig.root.scale.setScalar(1.2)
+      const rig = wolfRig(this.wolfMaterial, wolfEyes)
+      rig.root.scale.setScalar(WOLF_SCALE)
       rig.root.visible = false
       this.wolves.push(rig)
-      // Enemy marking: a red ring and a soft red glow on the ground under every wolf.
-      const ring = new Mesh(new RingGeometry(0.8, 1, 40).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: '#ff3b26', transparent: true, opacity: 0.9, depthWrite: false }))
-      const glow = new Mesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new MeshBasicMaterial({ map: this.dot, color: '#ff3020', transparent: true, opacity: 0.25, depthWrite: false }))
+      // Enemy marking, kept subtle: a thin red ring and a faint red glow on the ground under every wolf.
+      const ring = new Mesh(new RingGeometry(0.93, 1, 48).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: '#ff3b26', transparent: true, opacity: 0.55, depthWrite: false }))
+      const glow = new Mesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new MeshBasicMaterial({ map: this.dot, color: '#ff3020', transparent: true, opacity: 0.16, depthWrite: false }))
       ring.renderOrder = 2
       glow.renderOrder = 2
       ring.visible = glow.visible = false
@@ -374,6 +459,31 @@ export class Pasture {
     this.buildBackdrop()
   }
 
+  /**
+   * Swaps the procedural figures for the animated glTF characters. Called once the models have loaded; until
+   * then (or if they never do) the procedural rigs play.
+   */
+  useModels(models: CharacterModels): void {
+    const factory = new CharacterFactory(models, { colour: '#ff2a14', strength: 1.1, power: 4.5 })
+    this.wolfRims = [this.wolfMaterial, ...(factory.wolfRimMaterials().filter((m) => 'rimStrength' in m) as RimMaterial[])]
+    const swap = <T extends { root: Group }>(old: T, next: T, scale: number): T => {
+      next.root.scale.setScalar(scale)
+      next.root.visible = old.root.visible
+      this.scene.remove(old.root)
+      this.scene.add(next.root)
+      return next
+    }
+    this.shepherd = swap(this.shepherd, factory.shepherd(), SHEPHERD_SCALE)
+    this.ghost = swap(this.ghost, factory.ghost(this.ghostMaterial), SHEPHERD_SCALE)
+    this.ghost.root.traverse((o) => (o.renderOrder = 3))
+    for (let i = 0; i < this.dogs.length; i++) this.dogs[i] = swap(this.dogs[i], factory.dog(), DOG_SCALE)
+    for (let i = 0; i < this.wolves.length; i++) this.wolves[i] = swap(this.wolves[i], factory.wolf(), WOLF_SCALE)
+    this.modelsInUse = true
+  }
+
+  /** True once the glTF characters replaced the procedural ones. */
+  modelsInUse = false
+
   setSize(width: number, height: number, pixelRatio: number): void {
     this.renderer.setPixelRatio(pixelRatio)
     this.renderer.setSize(width, height, false)
@@ -383,79 +493,127 @@ export class Pasture {
     this.camera.updateProjectionMatrix()
   }
 
-  /** Static scenery outside the valley: hills, the forest belt, the salaš. Built once. */
+  /**
+   * Static scenery: the dense forest wall round the valley (full trees in the front rows, a cheap LOD behind),
+   * rolling hills and a ring of snow-capped mountains on the horizon, the stream with its bridges, the salaš.
+   * Built once; the camera never sees bare ground or an empty edge.
+   */
   private buildBackdrop(): void {
-    const ground = new Mesh(new PlaneGeometry(1000, 1000).rotateX(-Math.PI / 2), mottledGround(new MeshLambertMaterial({ color: '#86b85c' })))
+    const W = VALLEY_WIDTH
+    const L = VALLEY_LENGTH
+    // Everything outside the valley is forest floor or hills.
+    const ground = new Mesh(new PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), mottledGround(new MeshLambertMaterial({ color: '#6a9a50' })))
     ground.position.y = -0.05
     this.scene.add(ground)
     const rand = seeded(42)
-    // Rolling Carpathian hills round the valley, fading into the haze.
-    const hills = new InstancedMesh(new IcosahedronGeometry(1, 2), new MeshLambertMaterial({ color: '#ffffff' }), 46)
     const m = new Matrix4()
     const q = new Quaternion()
     const up = new Vector3(0, 1, 0)
     const colour = new Color()
-    for (let i = 0; i < 46; i++) {
-      const side = i % 3
+
+    // Rolling hills just beyond the forest, fading into the haze.
+    const hills = new InstancedMesh(new IcosahedronGeometry(1, 2), new MeshLambertMaterial({ color: '#ffffff' }), 64)
+    for (let i = 0; i < 64; i++) {
+      const side = i % 4
       const along = rand()
-      const out = 40 + rand() * 120
-      const x = side === 0 ? -60 - out : side === 1 ? 60 + out : (along - 0.5) * 360
-      const z = side === 2 ? -100 - out : (along - 0.5) * 300 - 40
-      const r = 35 + rand() * 45
-      m.compose(new Vector3(x, -r * 0.55, z), q.setFromAxisAngle(up, rand() * 6), new Vector3(r, r * (0.75 + rand() * 0.4), r))
+      const out = 55 + rand() * 120
+      const x = side === 0 ? -out : side === 1 ? W + out : (along - 0.2) * W * 1.4 - W * 0.1
+      const y = side === 2 ? -out : side === 3 ? L + out * 0.8 : (along - 0.15) * L * 1.3
+      const r = 35 + rand() * 50
+      m.compose(new Vector3(x - W / 2, -r * 0.55, y - L / 2), q.setFromAxisAngle(up, rand() * 6), new Vector3(r, r * (0.7 + rand() * 0.45), r))
       hills.setMatrixAt(i, m)
-      hills.setColorAt(i, colour.set(rand() < 0.5 ? '#5f9455' : '#70a15a').lerp(tmpA.set('#86aeb0'), Math.min(1, out / 190)))
+      hills.setColorAt(i, colour.set(rand() < 0.5 ? '#4f8650' : '#5f9455').lerp(tmpA.set('#86aeb0'), Math.min(1, out / 200)))
     }
     this.scene.add(hills)
 
-    // Forest: spruces with beeches along the edge, as two instanced meshes; bushes dotted at the margin.
-    const W = 120
-    const L = 200
-    const spruces: Vector3[] = []
-    const beeches: Vector3[] = []
-    const bushes: Vector3[] = []
-    for (let i = 0; i < 560; i++) {
-      const band = rand()
-      let x: number
-      let y: number
-      if (band < 0.36) {
-        x = -26 + rand() * (26 + FOREST_MARGIN - 1)
-        y = rand() * (L + 10) - 10
-      } else if (band < 0.72) {
-        x = W - FOREST_MARGIN + 1 + rand() * 26
-        y = rand() * (L + 10) - 10
-      } else {
-        x = -26 + rand() * (W + 52)
-        y = -30 + rand() * (30 + FOREST_MARGIN - 1)
-      }
-      // A gap of open pasture by the salaš.
-      if (y > PEN.y0 - 30 && x > FOREST_MARGIN && x < W - FOREST_MARGIN) continue
-      const edge = x > FOREST_MARGIN - 6 && x < W - FOREST_MARGIN + 6 && y > -2
-      ;(edge && rand() < 0.4 ? beeches : spruces).push(new Vector3(x - W / 2, 0, y - L / 2))
+    // Mountains on the horizon, unfogged but tinted towards the sky each frame (aerial perspective).
+    const ranges: { at: Vector3; h: number; r: number }[] = []
+    for (let i = 0; i < 22; i++) {
+      const a = -Math.PI * 1.15 + (i / 22) * Math.PI * 1.3 + (rand() - 0.5) * 0.12
+      const d = 380 + rand() * 120
+      ranges.push({ at: new Vector3(Math.cos(a) * d, -8, Math.sin(a) * d - 40), h: 110 + rand() * 130, r: 80 + rand() * 70 })
     }
-    for (let i = 0; i < 40; i++) {
-      const left = rand() < 0.5
-      const x = left ? FOREST_MARGIN + 0.5 + rand() * 2 : W - FOREST_MARGIN - 0.5 - rand() * 2
-      const y = FOREST_MARGIN + rand() * (PEN.y0 - 40)
-      bushes.push(new Vector3(x - W / 2, 0, y - L / 2))
+    for (let i = 0; i < 8; i++) {
+      const a = Math.PI * 0.15 + (i / 8) * Math.PI * 0.7
+      const d = 380 + rand() * 80
+      ranges.push({ at: new Vector3(Math.cos(a) * d, -8, Math.sin(a) * d), h: 80 + rand() * 60, r: 90 + rand() * 50 })
+    }
+    const peaks = new InstancedMesh(mountainGeometry(3), this.mountainMaterial, ranges.length)
+    ranges.forEach((r, i) => {
+      peaks.setMatrixAt(i, m.compose(r.at.clone().setY(r.at.y + r.h / 2), q.setFromAxisAngle(up, rand() * 6), new Vector3(r.r, r.h, r.r)))
+    })
+    peaks.renderOrder = -1
+    this.scene.add(peaks)
+
+    // The forest wall: every tree outside the valley, front rows full detail, back rows the cheap LOD. One
+    // instanced mesh per 50 m stretch of each side and detail, so stretches out of view are culled.
+    const near = new Map<string, Vector3[]>()
+    const far = new Map<string, Vector3[]>()
+    const add = (map: Map<string, Vector3[]>, key: string, p: Vector3) => {
+      const list = map.get(key)
+      if (list) list.push(p)
+      else map.set(key, [p])
+    }
+    const beeches: Vector3[] = []
+    const hutX = PEN.x1 + 8
+    for (let i = 0; i < 6800; i++) {
+      // The first 5200 fill the whole belt; the rest thicken the front rows the camera sees most.
+      const front = i >= 5200
+      const x = front ? (rand() < 0.5 ? FOREST_MARGIN - 1 - rand() * 14 : W - FOREST_MARGIN + 1 + rand() * 14) : -70 + rand() * (W + 140)
+      const y = front ? -14 + rand() * (L + 26) : -70 + rand() * (L + 130)
+      const inside = x > FOREST_MARGIN - 1 && x < W - FOREST_MARGIN + 1 && y > FOREST_MARGIN - 1 && y < L + 3
+      if (inside) continue
+      // Room by the salaš and the gate, so the pen is not walled in.
+      if (y > PEN.y0 - 6 && x > PEN.x0 - 10 && x < hutX + 12 && y < L + 12) continue
+      const edge = Math.max(FOREST_MARGIN - x, x - (W - FOREST_MARGIN), FOREST_MARGIN - y, y - L)
+      const side = x < FOREST_MARGIN - 1 ? 0 : x > W - FOREST_MARGIN + 1 ? 1 : y < FOREST_MARGIN ? 2 : 3
+      const p = new Vector3(x - W / 2, 0, y - L / 2)
+      const key = `${side}:${Math.floor((side < 2 ? y : x) / 50)}`
+      if (edge < 11) {
+        if (edge < 8 && rand() < 0.35) beeches.push(p)
+        else add(near, key, p)
+      } else add(far, key, p)
     }
     const plant = (geometry: ReturnType<typeof spruceGeometry>, at: Vector3[], min: number, spread: number) => {
+      if (!at.length) return
       const mesh = new InstancedMesh(geometry, this.toon, at.length)
       at.forEach((p, i) => {
         const s = min + rand() * spread
         m.compose(p, q.setFromAxisAngle(up, rand() * 6), new Vector3(s, s * (0.9 + rand() * 0.35), s))
         mesh.setMatrixAt(i, m)
-        mesh.setColorAt(i, colour.setRGB(0.88 + rand() * 0.2, 0.9 + rand() * 0.15, 0.88 + rand() * 0.2))
+        mesh.setColorAt(i, colour.setRGB(0.84 + rand() * 0.2, 0.88 + rand() * 0.15, 0.86 + rand() * 0.2))
       })
+      mesh.computeBoundingSphere()
       this.scene.add(mesh)
     }
-    plant(spruceGeometry(), spruces, 0.85, 0.75)
-    plant(beechGeometry(), beeches, 0.8, 0.5)
-    plant(bushGeometry(), bushes, 0.9, 0.9)
+    const spruce = spruceGeometry()
+    const spruceFar = spruceFarGeometry()
+    for (const list of near.values()) plant(spruce, list, 0.95, 0.8)
+    for (const list of far.values()) plant(spruceFar, list, 1.0, 0.9)
+    plant(beechGeometry(), beeches, 0.85, 0.5)
+
+    // The stream: a pebbly bed and the water above it, a ribbon along the meander; two plank bridges.
+    const line: Vector3[] = []
+    for (let x = -60; x <= W + 60; x += 2) line.push(new Vector3(x - W / 2, 0, streamAt(x) - L / 2))
+    const bed = new Mesh(ribbon(line, STREAM_HALF + 0.9), new MeshLambertMaterial({ color: '#b3a582' }))
+    bed.position.y = 0.025
+    const water = new Mesh(ribbon(line, STREAM_HALF), this.waterMaterial)
+    water.position.y = 0.06
+    bed.renderOrder = 1
+    water.renderOrder = 1
+    this.scene.add(bed, water)
+    for (const x of BRIDGES) {
+      const bridge = new Mesh(bridgeGeometry(), this.toon)
+      const slope = Math.atan2(streamAt(x + 1) - streamAt(x - 1), 2)
+      bridge.position.set(x - W / 2, 0, streamAt(x) - L / 2)
+      bridge.rotation.y = Math.PI / 2 - slope
+      bridge.scale.set(1, 1, BRIDGE_WIDTH / 2.2)
+      this.scene.add(bridge)
+    }
 
     // The salaš beside the pen, with chimney smoke, a lit window at dusk and a lantern post at the gate.
     const hut = new Mesh(hutGeometry(), this.toon)
-    hut.position.set(PEN.x1 + 8 - W / 2, 0, (PEN.y0 + PEN.y1) / 2 - L / 2)
+    hut.position.set(hutX - W / 2, 0, (PEN.y0 + PEN.y1) / 2 - L / 2)
     hut.rotation.y = Math.PI / 2
     this.scene.add(hut)
     hut.updateMatrixWorld()
@@ -555,6 +713,35 @@ export class Pasture {
     rocks.count = valley.rocks.length
     this.valleyGroup.add(rocks)
 
+    // Woodland groves round the core (the logic keeps bodies off their trunks), with bushes at their feet.
+    const groveRand = seeded(valley.trees.length * 13 + 1)
+    const groveSpruce: Matrix4[] = []
+    const groveBeech: Matrix4[] = []
+    const groveBush: Matrix4[] = []
+    for (const t of valley.trees) {
+      const s = 0.75 + groveRand() * 0.45
+      const mm = new Matrix4().compose(new Vector3(t.x - W / 2, 0, t.y - L / 2), q.setFromAxisAngle(new Vector3(0, 1, 0), groveRand() * 6), new Vector3(s, s * (0.9 + groveRand() * 0.3), s))
+      ;(groveRand() < 0.45 ? groveBeech : groveSpruce).push(mm)
+      if (groveRand() < 0.5) {
+        const b = 0.6 + groveRand() * 0.6
+        groveBush.push(new Matrix4().compose(new Vector3(t.x - W / 2 + (groveRand() - 0.5) * 4, 0, t.y - L / 2 + (groveRand() - 0.5) * 4), q.setFromAxisAngle(new Vector3(0, 1, 0), groveRand() * 6), new Vector3(b, b, b)))
+      }
+    }
+    for (const [geometry, list] of [
+      [spruceGeometry(), groveSpruce],
+      [beechGeometry(), groveBeech],
+      [bushGeometry(), groveBush],
+    ] as const) {
+      const mesh = new InstancedMesh(geometry, this.toon, Math.max(1, list.length))
+      list.forEach((mm, i) => {
+        mesh.setMatrixAt(i, mm)
+        mesh.setColorAt(i, colour.setRGB(0.88 + groveRand() * 0.18, 0.9 + groveRand() * 0.14, 0.86 + groveRand() * 0.18))
+      })
+      mesh.count = list.length
+      mesh.computeBoundingSphere()
+      this.valleyGroup.add(mesh)
+    }
+
     // Fences: posts every 2 m and two rails, one instanced mesh each.
     const posts: Matrix4[] = []
     const rails: Matrix4[] = []
@@ -577,7 +764,7 @@ export class Pasture {
     const clumps: Matrix4[] = []
     const decoBlooms: { m: Matrix4; c: Color }[] = []
     const deco = seeded(valley.rocks.length * 31 + 5)
-    for (let i = 0; i < 1400; i++) {
+    for (let i = 0; i < 2800; i++) {
       const x = FOREST_MARGIN + deco() * (W - 2 * FOREST_MARGIN)
       const y = FOREST_MARGIN + deco() * (L - FOREST_MARGIN)
       const tile = Math.floor(y / TILE) * valley.cols + Math.floor(x / TILE)
@@ -694,7 +881,8 @@ export class Pasture {
   aim(view: CameraView, portrait: boolean, zoom = 1, pitch = 0.98): void {
     const W = this.valley?.width ?? 120
     const L = this.valley?.length ?? 200
-    const distance = (portrait ? 34 : 40) * zoom
+    // Close enough that every figure reads at a glance on a phone; the player can pinch or scroll out.
+    const distance = (portrait ? 28 : 33) * zoom
     const tx = view.x - W / 2
     const tz = view.y - L / 2
     this.camera.position.set(tx, Math.cos(pitch) * distance, tz + Math.sin(pitch) * distance)
@@ -751,6 +939,8 @@ export class Pasture {
     this.frameNo++
 
     const light = lightAt(f)
+    this.waterTime.value = reduceMotion ? 0 : now
+    this.mountainMaterial.color.set('#ffffff').lerp(light.sky, 0.45)
     this.skyMaterial.uniforms.top.value.copy(light.skyTop)
     this.skyMaterial.uniforms.horizon.value.copy(light.sky)
     this.sky.position.copy(this.camera.position)
@@ -771,7 +961,7 @@ export class Pasture {
     this.windowGlow.visible = evening > 0
     ;(this.windowGlow.material as SpriteMaterial).opacity = evening * 0.8
     // The enemy rim pulses a little so a wolf reads at a glance even in the warm evening light.
-    this.wolfMaterial.rimStrength.value = 1.2 + (reduceMotion ? 0 : 0.35 * Math.sin(now * 6))
+    for (const rim of this.wolfRims) rim.rimStrength.value = 1.0 + (reduceMotion ? 0 : 0.25 * Math.sin(now * 6))
 
     if (this.frameNo % 3 === 0) {
       this.placeTufts(false)
@@ -876,10 +1066,10 @@ export class Pasture {
     this.shownHeading += turnBy * (reduceMotion || sh.swing > 0 ? 1 : Math.min(1, dt * 12))
     this.shepherd.root.rotation.y = -this.shownHeading
     this.shepherd.pose(walk, dt, swingProgress, dt > 0 ? dHeading / dt : 0, now, reduceMotion)
-    m.compose(pos.set(sh.x - W / 2, 0.03, sh.y - L / 2), q.identity(), scl.set(1.6, 1, 1.6))
+    m.compose(pos.set(sh.x - W / 2, 0.03, sh.y - L / 2), q.identity(), scl.set(1.6 * SHEPHERD_SCALE, 1, 1.6 * SHEPHERD_SCALE))
     this.shadows.setMatrixAt(shadows++, m)
     this.lanternGlow.visible = evening > 0
-    this.lanternGlow.position.set(sh.x - W / 2 + Math.sin(sh.heading) * 0.5, 0.9, sh.y - L / 2 - Math.cos(sh.heading) * 0.5)
+    this.lanternGlow.position.set(sh.x - W / 2 + Math.sin(sh.heading) * 0.6, 0.9 * SHEPHERD_SCALE, sh.y - L / 2 - Math.cos(sh.heading) * 0.6)
     ;(this.lanternGlow.material as SpriteMaterial).opacity = evening * 0.5
     this.lanternGlow.scale.setScalar(1.4 + evening * 1.2)
 
@@ -887,7 +1077,7 @@ export class Pasture {
     const pulse = reduceMotion ? 1 : 1 + 0.08 * Math.sin(now * 6)
     this.selectRing.visible = this.selected
     this.selectRing.position.set(sh.x - W / 2, 0.06, sh.y - L / 2)
-    this.selectRing.scale.setScalar(1.25 * pulse)
+    this.selectRing.scale.setScalar(1.05 * SHEPHERD_SCALE * pulse)
     const dest = sh.chase < 0 ? sh.dest : null
     const ghostAt = dest ?? (this.selected && this.hover ? this.hover : null)
     this.ghost.root.visible = !!ghostAt
@@ -901,7 +1091,7 @@ export class Pasture {
     }
     if (dest) {
       this.destRing.position.set(dest.x - W / 2, 0.06, dest.y - L / 2)
-      this.destRing.scale.setScalar(1.1 + (reduceMotion ? 0 : 0.25 * ((now * 1.5) % 1)))
+      this.destRing.scale.setScalar(1.1 * SHEPHERD_SCALE + (reduceMotion ? 0 : 0.25 * ((now * 1.5) % 1)))
       ;(this.destRing.material as MeshBasicMaterial).opacity = reduceMotion ? 0.9 : 0.95 - 0.6 * ((now * 1.5) % 1)
     }
     let dots = 0
@@ -934,7 +1124,7 @@ export class Pasture {
       rig.root.rotation.y = -dog.heading
       rig.pose(mode, v, dt, now, reduceMotion)
       rig.root.updateMatrixWorld()
-      m.compose(pos.set(dog.x - W / 2, 0.03, dog.y - L / 2), q.identity(), scl.set(1.4, 1, 1.0))
+      m.compose(pos.set(dog.x - W / 2, 0.03, dog.y - L / 2), q.identity(), scl.set(1.4 * DOG_SCALE, 1, 1.0 * DOG_SCALE))
       this.shadows.setMatrixAt(shadows++, m)
     })
     for (let i = state.dogs.length; i < MAX_DOGS; i++) this.dogs[i].root.visible = false
@@ -962,16 +1152,18 @@ export class Pasture {
       const warn = wolf.state === 'warning'
       const beat = reduceMotion ? 1 : 1 + 0.12 * Math.sin(now * 8 + i)
       ring.position.set(wolf.x - W / 2, 0.07, wolf.y - L / 2)
-      ring.scale.setScalar(1.5 * beat)
+      ring.scale.setScalar(0.95 * WOLF_SCALE * beat)
       glow.position.set(wolf.x - W / 2, 0.05, wolf.y - L / 2)
-      glow.scale.setScalar(4.2 * beat)
-      ;(ring.material as MeshBasicMaterial).opacity = wolf.state === 'fleeing' ? 0.45 : 0.9
-      eyes.visible = warn || wolf.state === 'stalking'
+      glow.scale.setScalar(2.2 * WOLF_SCALE * beat)
+      ;(ring.material as MeshBasicMaterial).opacity = wolf.state === 'fleeing' ? 0.25 : 0.55
+      // In the forest the eyes are all you see; out on the pasture they glow on the head as dusk falls.
+      eyes.visible = warn || (wolf.state === 'stalking' && evening > 0 && Math.sin(wolf.heading) > -0.5)
       const pulseEyes = warn ? 1 + 0.35 * Math.sin(now * 10) : 1
-      eyes.position.set(wolf.x - W / 2 + Math.cos(wolf.heading) * 1.0, 1.0, wolf.y - L / 2 + Math.sin(wolf.heading) * 1.0)
-      eyes.scale.set(1.3 * pulseEyes * (warn ? 1.6 : 1), 0.65 * pulseEyes * (warn ? 1.6 : 1), 1)
-      ;(eyes.material as SpriteMaterial).opacity = warn ? 0.95 : evening * 0.7
-      m.compose(pos.set(wolf.x - W / 2, 0.03, wolf.y - L / 2), q.identity(), scl.set(2.2, 1, 1.3))
+      if (warn) eyes.position.set(wolf.x - W / 2 + Math.cos(wolf.heading) * 1.4, 1.3, wolf.y - L / 2 + Math.sin(wolf.heading) * 1.4)
+      else eyes.position.copy(rig.headWorld(0.3))
+      eyes.scale.set((warn ? 2.1 : 0.75) * pulseEyes, (warn ? 1.05 : 0.38) * pulseEyes, 1)
+      ;(eyes.material as SpriteMaterial).opacity = warn ? 0.95 : evening * 0.75
+      m.compose(pos.set(wolf.x - W / 2, 0.03, wolf.y - L / 2), q.identity(), scl.set(1.3 * WOLF_SCALE, 1, 0.75 * WOLF_SCALE))
       this.shadows.setMatrixAt(shadows++, m)
     }
     this.shadows.count = shadows
@@ -982,7 +1174,7 @@ export class Pasture {
     this.chaseRing.visible = !!chased
     if (chased) {
       this.chaseRing.position.set(chased.x - W / 2, 0.08, chased.y - L / 2)
-      this.chaseRing.scale.setScalar(2.3 + (reduceMotion ? 0 : 0.3 * Math.sin(now * 10)))
+      this.chaseRing.scale.setScalar(1.25 * WOLF_SCALE + (reduceMotion ? 0 : 0.3 * Math.sin(now * 10)))
     }
 
     // Crook impacts: a burst star, a dust puff, little stars over the stunned wolf.
@@ -992,7 +1184,7 @@ export class Pasture {
       this.pendingBonks.splice(k, 1)
       const rig = this.wolves[b.wolf]
       if (!rig) continue
-      const head = new Vector3(0.6, 1.0, 0).applyMatrix4(rig.root.matrixWorld)
+      const head = rig.headWorld()
       this.spawnFx(this.star, '#ffffff', head.clone().add(new Vector3(0, 0.5, 0)), 0.3, 0.8, 1.6, 0.6)
       this.spawnFx(this.dot, '#efe6d2', head.clone().setY(0.4), 0.7, 1.5, 2.5, 0.6)
       this.spawnFx(this.star, '#ffe07a', head.clone().add(new Vector3(0, 0.7, 0)), 0.6, 0.5, 0.2, 1.1)

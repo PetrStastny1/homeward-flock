@@ -1,4 +1,4 @@
-import { FOREST_MARGIN } from './config.ts'
+import { FOREST_MARGIN, STREAM_HALF } from './config.ts'
 import type { Valley } from './valley.ts'
 import { closestOnSegment, type Vec } from './vec.ts'
 
@@ -29,6 +29,12 @@ function gridFor(valley: Valley): Grid {
       const p = { x: (c + 0.5) * CELL, y: (r + 0.5) * CELL }
       let b = p.x < FOREST_MARGIN || p.x > valley.width - FOREST_MARGIN || p.y > valley.length - 1
       for (const rock of valley.rocks) if (!b && Math.hypot(p.x - rock.x, p.y - rock.y) < rock.r + CLEARANCE) b = true
+      for (const tree of valley.trees) if (!b && Math.hypot(p.x - tree.x, p.y - tree.y) < tree.r + CLEARANCE) b = true
+      for (const bank of valley.water) {
+        if (b) break
+        const q = closestOnSegment(p, bank.a, bank.b)
+        if (Math.hypot(p.x - q.x, p.y - q.y) < STREAM_HALF + CLEARANCE) b = true
+      }
       for (const fence of valley.fences) {
         if (b) break
         const q = closestOnSegment(p, fence.a, fence.b)
