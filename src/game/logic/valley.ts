@@ -1,4 +1,5 @@
-import { BRIDGE_WIDTH, BRIDGES, CORE, FOREST_MARGIN, GATE_WIDTH, GATE_WIDTH_FENCED, PEN, STREAM_HALF, STREAM_Y, TILE, VALLEY_LENGTH, VALLEY_WIDTH, WOODS, type DayRecipe } from './config.ts'
+import { BRIDGE_WIDTH, BRIDGES, CORE, FOREST_MARGIN, GATE_WIDTH, GATE_WIDTH_FENCED, PEN, SHORTCUT_BRIDGE, STREAM_HALF, STREAM_Y, TILE, VALLEY_LENGTH, VALLEY_WIDTH, WOODS, type DayRecipe, type PatchKind } from './config.ts'
+import { isLevel, type Rect } from './level.ts'
 import { seeded } from './rng.ts'
 import { clamp, closestOnSegment, type Vec } from './vec.ts'
 
@@ -15,7 +16,12 @@ export interface Patch {
   quality: number
   /** The alpine meadow: best grass, earliest wolf. */
   prize: boolean
+  /** v1: what grows there (the prize is 'alpine'). */
+  kind: PatchKind
 }
+
+/** v1 tile kinds (Valley.kind). */
+export const KIND = { grass: 0, alpine: 1, clover: 2, herbs: 3, cabbage: 4 } as const
 
 export interface Fence {
   a: Vec
@@ -44,6 +50,12 @@ export interface Valley {
   gate: { x0: number; x1: number; y: number }
   /** Inside the pen, where the flock is counted. */
   home: Vec
+  /** v1: per tile, what grows there (KIND). */
+  kind: Uint8Array
+  /** v1: herb bunches the shepherd can pick. */
+  herbs: Vec[]
+  /** v1: the neighbour's cabbage field (sheep love it, the neighbour does not). */
+  cabbage: Rect | null
 }
 
 const TUFT_CHANCE = 0.035
@@ -85,32 +97,44 @@ export function grassAt(valley: Valley, x: number, y: number): number {
   return i < 0 ? 0 : valley.quality[i] * valley.grass[i]
 }
 
-export function createValley(recipe: DayRecipe, seed: number, fenced: boolean): Valley {
+export function createValley(recipe: DayRecipe, seed: number, fenced: boolean, bridge = false): Valley {
   const rand = seeded(seed * 7919 + 17)
   const cols = VALLEY_WIDTH / TILE
   const rows = VALLEY_LENGTH / TILE
-  const patches: Patch[] = [...recipe.patches, recipe.prize].map((p) => ({
-    x: p.x + (rand() - 0.5) * 10,
-    y: p.y + (rand() - 0.5) * 10,
-    r: p.r,
-    quality: p.quality,
-    prize: p === recipe.prize,
-  }))
+  // v1 levels place their meadows exactly (the generator measured the walks); prototype days jitter them.
+  const exact = isLevel(recipe)
+  const source = recipe.prize ? [...recipe.patches, recipe.prize] : [...recipe.patches]
+  const grazedBy: number[] = []
+  const patches: Patch[] = source.map((p) => {
+    grazedBy.push(p.grazed ?? 1)
+    return {
+      x: p.x + (exact ? 0 : (rand() - 0.5) * 10),
+      y: p.y + (exact ? 0 : (rand() - 0.5) * 10),
+      r: p.r,
+      quality: p.quality,
+      prize: p === recipe.prize,
+      kind: p.kind ?? (p === recipe.prize ? 'alpine' : 'grass'),
+    }
+  })
   // The zones round the core come from their own generator, so the core plays exactly as tuned in v2.
-  const zones = zonesFor(seed)
+  const zones = zonesFor(seed, bridge)
+  grazedBy.push(...zones.patches.map(() => 1))
   patches.push(...zones.patches)
+  const cabbage = exact ? recipe.cabbage : null
+  const inCabbage = (x: number, y: number) => !!cabbage && x > cabbage.x0 && x < cabbage.x1 && y > cabbage.y0 && y < cabbage.y1
   const { fences, gate } = penFences(fenced)
   const rocks: Rock[] = []
   for (let attempts = 0; rocks.length < recipe.rocks && attempts < 400; attempts++) {
     const rock = { x: CORE.x + FOREST_MARGIN + 6 + rand() * (120 - 2 * FOREST_MARGIN - 12), y: CORE.y + FOREST_MARGIN + 6 + rand() * (PEN.y0 - CORE.y - 30 - FOREST_MARGIN), r: 1.2 + rand() * 2.2 }
     // Rocks stay off the middle of the meadows and apart, so the flock can always walk round them.
-    const onPatch = patches.some((p) => Math.hypot(p.x - rock.x, p.y - rock.y) < p.r * 0.6)
+    const onPatch = patches.some((p) => Math.hypot(p.x - rock.x, p.y - rock.y) < p.r * (exact ? 1 : 0.6)) || (!!cabbage && rock.x > cabbage.x0 - 6 && rock.x < cabbage.x1 + 6 && rock.y > cabbage.y0 - 6 && rock.y < cabbage.y1 + 6)
     const crowded = rocks.some((o) => Math.hypot(o.x - rock.x, o.y - rock.y) < o.r + rock.r + 7)
     if (!onPatch && !crowded) rocks.push(rock)
   }
   rocks.push(...zones.outcrops)
   const quality = new Float32Array(cols * rows)
   const grass = new Float32Array(cols * rows)
+  const kind = new Uint8Array(cols * rows)
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const x = (c + 0.5) * TILE
@@ -122,9 +146,23 @@ export function createValley(recipe: DayRecipe, seed: number, fenced: boolean): 
       if (rand() < TUFT_CHANCE) q = 0.3 + rand() * 0.25
       // Trampled near the pen.
       if (y > PEN.y0 - 14) q *= 0.5
-      for (const p of patches) {
+      let left = 1
+      let k: number = KIND.grass
+      patches.forEach((p, pi) => {
         const d = Math.hypot(x - p.x, y - p.y)
-        q = Math.max(q, p.quality * smooth((p.r - d) / (p.r * 0.45)) * (0.85 + rand() * 0.15))
+        const v = p.quality * smooth((p.r - d) / (p.r * 0.45)) * (0.85 + rand() * 0.15)
+        if (v > q) {
+          q = v
+          if (v > 0.25) {
+            k = KIND[p.kind]
+            left = grazedBy[pi]
+          }
+        }
+      })
+      if (inCabbage(x, y)) {
+        q = 1.3
+        k = KIND.cabbage
+        left = 1
       }
       const inForest = x < FOREST_MARGIN || x > VALLEY_WIDTH - FOREST_MARGIN || y < FOREST_MARGIN
       const inPen = x > PEN.x0 && x < PEN.x1 && y > PEN.y0
@@ -132,10 +170,13 @@ export function createValley(recipe: DayRecipe, seed: number, fenced: boolean): 
       for (const rock of rocks) if (Math.hypot(x - rock.x, y - rock.y) < rock.r + 0.4) q = 0
       if (Math.abs(y - streamAt(x)) < STREAM_HALF + 0.6 && y < WOODS.y0) q = 0
       quality[i] = q
-      grass[i] = 1
+      grass[i] = q > 0 ? left : 1
+      kind[i] = q > 0 ? k : KIND.grass
     }
   }
-  return { width: VALLEY_WIDTH, length: VALLEY_LENGTH, cols, rows, quality, grass, rocks, trees: zones.trees, water: zones.water, streamLine: zones.streamLine, bridges: zones.bridges, patches, fences, gate, home: { x: (PEN.x0 + PEN.x1) / 2, y: (PEN.y0 + PEN.y1) / 2 } }
+  const herbs = exact ? recipe.herbs.map((h) => ({ ...h })) : []
+  const trees = cabbage ? zones.trees.filter((t) => !(t.x > cabbage.x0 - 2 && t.x < cabbage.x1 + 2 && t.y > cabbage.y0 - 2 && t.y < cabbage.y1 + 2)) : zones.trees
+  return { width: VALLEY_WIDTH, length: VALLEY_LENGTH, cols, rows, quality, grass, rocks, trees, water: zones.water, streamLine: zones.streamLine, bridges: zones.bridges, patches, fences, gate, home: { x: (PEN.x0 + PEN.x1) / 2, y: (PEN.y0 + PEN.y1) / 2 }, kind, herbs, cabbage }
 }
 
 /** Centre line of the stream at x: a gentle meander across the top of the valley. */
@@ -147,14 +188,16 @@ export function streamAt(x: number): number {
  * The zones round the core: the stream with its bridges and the high pasture beyond, rocky outcrops and side
  * meadows left and right, and woodland groves on the old forest lines. Same for every day of one seed.
  */
-function zonesFor(seed: number): { patches: Patch[]; outcrops: Rock[]; trees: Rock[]; water: Fence[]; streamLine: Vec[]; bridges: Vec[] } {
+function zonesFor(seed: number, bridge: boolean): { patches: Patch[]; outcrops: Rock[]; trees: Rock[]; water: Fence[]; streamLine: Vec[]; bridges: Vec[] } {
   const rand = seeded(seed * 104729 + 3)
   const W = VALLEY_WIDTH
+  // v1: the shortcut bridge (a salaš building) is a third gap in the stream, straight above the pen.
+  const crossings: readonly number[] = bridge ? [...BRIDGES, SHORTCUT_BRIDGE] : BRIDGES
   // Side meadows and the high pasture: worth a detour, never better than the day's best ordinary meadow.
   const patches: Patch[] = [
-    { x: 20 + rand() * 6, y: 120 + rand() * 30, r: 11, quality: 0.75, prize: false },
-    { x: W - 20 - rand() * 6, y: 150 + rand() * 30, r: 11, quality: 0.75, prize: false },
-    { x: 60 + rand() * 80, y: 18, r: 10, quality: 0.9, prize: false },
+    { x: 20 + rand() * 6, y: 120 + rand() * 30, r: 11, quality: 0.75, prize: false, kind: 'grass' },
+    { x: W - 20 - rand() * 6, y: 150 + rand() * 30, r: 11, quality: 0.75, prize: false, kind: 'grass' },
+    { x: 60 + rand() * 80, y: 18, r: 10, quality: 0.9, prize: false, kind: 'grass' },
   ]
   // Rocky outcrops: tight clusters of big stones in the side zones and below the stream.
   const outcrops: Rock[] = []
@@ -183,7 +226,7 @@ function zonesFor(seed: number): { patches: Patch[]; outcrops: Rock[]; trees: Ro
     grove(WOODS.x0 - 3 + (rand() - 0.5) * 4, y)
     grove(WOODS.x1 + 3 + (rand() - 0.5) * 4, y + 8)
   }
-  for (let x = WOODS.x0; x < WOODS.x1; x += 18 + rand() * 8) if (!BRIDGES.some((b) => Math.abs(b - x) < 9)) grove(x, WOODS.y0 - 4 + (rand() - 0.5) * 3)
+  for (let x = WOODS.x0; x < WOODS.x1; x += 18 + rand() * 8) if (!crossings.some((b) => Math.abs(b - x) < 9)) grove(x, WOODS.y0 - 4 + (rand() - 0.5) * 3)
   // Trunks stay out of every meadow.
   const clear = trees.filter((t) => !patches.some((p) => Math.hypot(p.x - t.x, p.y - t.y) < p.r + 1))
   // The stream: a polyline from forest to forest, cut at the bridges.
@@ -193,11 +236,12 @@ function zonesFor(seed: number): { patches: Patch[]; outcrops: Rock[]; trees: Ro
   for (let i = 0; i + 1 < streamLine.length; i++) {
     const a = streamLine[i]
     const b = streamLine[i + 1]
-    const mid = (a.x + b.x) / 2
-    if (BRIDGES.some((x) => Math.abs(mid - x) < BRIDGE_WIDTH / 2 + 1.2)) continue
+    // v1 fix: a gap of one segment was narrower than the stream's clearance on both sides, so the bridges were
+    // closed to everyone. Every segment that touches the bridge's span (plus a little) is left out.
+    if (crossings.some((x) => Math.min(a.x, b.x) < x + BRIDGE_WIDTH / 2 + 1.2 && Math.max(a.x, b.x) > x - BRIDGE_WIDTH / 2 - 1.2)) continue
     water.push({ a, b })
   }
-  const bridges = BRIDGES.map((x) => ({ x, y: streamAt(x) }))
+  const bridges = crossings.map((x) => ({ x, y: streamAt(x) }))
   return { patches, outcrops, trees: clear, water, streamLine, bridges }
 }
 

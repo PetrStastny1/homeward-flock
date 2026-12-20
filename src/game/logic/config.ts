@@ -173,17 +173,27 @@ export const UPGRADES: readonly { id: UpgradeId; price: number }[] = [
   { id: 'dog2', price: 400 },
 ]
 
+/**
+ * v1 pasture kinds. grass: wool; alpine: the richest grass, an extra-thick fleece (WOOL_CAP_PRIZE); clover: wool
+ * and milk (cheese at the dairy); herbs: ordinary grass with herb bunches the shepherd picks.
+ */
+export type PatchKind = 'grass' | 'alpine' | 'clover' | 'herbs'
+
 export interface PatchRecipe {
   x: number
   y: number
   r: number
   quality: number
+  /** Default: grass (alpine for the day's prize). */
+  kind?: PatchKind
+  /** Grass left on it at dawn (grazed yesterday, 0 … 1); default 1. */
+  grazed?: number
 }
 
 export interface DayRecipe {
   sheep: number
   /** The day's alpine meadow: the richest grass, far out by the forest, and a wolf comes out early near it. */
-  prize: PatchRecipe
+  prize: PatchRecipe | null
   wolves: number
   rocks: number
   /** Grass everywhere outside the patches. */
@@ -191,6 +201,12 @@ export interface DayRecipe {
   patches: readonly PatchRecipe[]
   /** Wool target for the third star. */
   woolTarget: number
+  /** v1: the day's length in real seconds (prototype days: DAY_SECONDS). */
+  length?: number
+  /** v1: when each wolf shows, as day fractions (prototype days: WOLF_FROM + i × WOLF_SPACING). */
+  wolfTimes?: readonly number[]
+  /** v1: whether the alpine meadow draws its own wolf (prototype days: yes). */
+  prizeWolf?: boolean
 }
 
 /** Day 2 and 3 move the good grass farther from the pen and bring more wolves; new lambs join overnight. */
@@ -239,3 +255,43 @@ export const DAYS: readonly DayRecipe[] = [
 export function recipeForDay(day: number): DayRecipe {
   return DAYS[Math.min(DAYS.length, Math.max(1, day)) - 1]
 }
+
+// ---------------------------------------------------------------- v1: levels, events, salaš
+
+/**
+ * v1 day length (Petr: "je to hrozně málo času, aby se ovce napásly"): 3.5 real minutes, so there is time to
+ * graze one meadow out, move on, and still reach the far pastures and come back.
+ */
+export const LEVEL_SECONDS = 210
+/**
+ * v1 grazing. A fleece fills in about 50 s on quality-1 grass (prototype: 22 s), a tile is eaten out quickly and
+ * grows back only a little within the day, so a flock that stays on one meadow gets less and less from it.
+ */
+export const LEVEL_WOOL_RATE = 0.012
+export const LEVEL_EAT_RATE = 0.15
+export const LEVEL_GRASS_REGROW = 0.0015
+/** Milk a ewe gives per second on clover of quality 1 (a full udder is 1). */
+export const MILK_RATE = 0.04
+/**
+ * v1 travel pace: when the shepherd walks somewhere farther than TRAVEL_FROM metres along his path, the flock
+ * closes up behind him and walks TRAVEL_BOOST faster, no grazing detours (the drove road).
+ */
+export const TRAVEL_FROM = 26
+export const TRAVEL_BOOST = 1.3
+/** Lost lamb: the shepherd finds it from this close; it then trots after him at up to this pace. */
+export const LAMB_FIND = 4
+export const LAMB_SPEED = 7.4
+/** Herb bunches are picked by the shepherd from this close. */
+export const HERB_PICK = 2.6
+/** Coins the neighbour charges per sheep-second in his cabbage. */
+export const CABBAGE_COST = 1.5
+/** Fog fades in and out over this many seconds. */
+export const FOG_FADE = 5
+/** In fog, stragglers follow only from this far (they drift off; the whistle and the dog bring them back). */
+export const FOG_STRAGGLER_LEASH = 34
+/** The ram for the fair: home with at least this fleece (only the alpine meadow grows more than 1). */
+export const RAM_FLEECE = 1.2
+/** The ram grows its show fleece faster than a ewe (and goes for the best grass). */
+export const RAM_WOOL_BOOST = 3
+/** A third bridge over the stream straight above the pen, built at the salaš (the "most" building). */
+export const SHORTCUT_BRIDGE = 101

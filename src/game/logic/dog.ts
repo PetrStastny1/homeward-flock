@@ -79,7 +79,10 @@ export function stepDogs(state: DayState, dt: number, events: DayEvent[]): void 
     let strayDist = limit
     for (const s of state.sheep) {
       if (s.state !== 'out' || claimed.has(s.id)) continue
-      const d = Math.hypot(s.x - cx, s.y - cy)
+      // v1: a sheep in the neighbour's cabbage is the dog's first business after the wolves.
+      const c = valley.cabbage
+      const inCabbage = !!c && s.x > c.x0 && s.x < c.x1 && s.y > c.y0 && s.y < c.y1
+      const d = Math.hypot(s.x - cx, s.y - cy) + (inCabbage ? 60 : 0)
       if (d > strayDist) {
         strayDist = d
         stray = s.id
@@ -90,8 +93,9 @@ export function stepDogs(state: DayState, dt: number, events: DayEvent[]): void 
       claimed.add(stray)
       dog.job = 'fetch'
       dog.target = stray
-      const ox = (s.x - cx) / strayDist
-      const oy = (s.y - cy) / strayDist
+      const away = Math.max(1e-3, Math.hypot(s.x - cx, s.y - cy))
+      const ox = (s.x - cx) / away
+      const oy = (s.y - cy) / away
       // Get round to the far side of the stray, never through it towards the flock side.
       const sideX = dog.x - s.x
       const sideY = dog.y - s.y
@@ -148,10 +152,10 @@ function moveDog(state: DayState, dog: Dog, goalX: number, goalY: number, speed:
   const dx = goalX - dog.x
   const dy = goalY - dog.y
   const d = Math.hypot(dx, dy)
-  const v = d > 0.3 ? Math.min(speed, d * 3) : 0
+  const v = d > 0.3 ? Math.min(speed * state.perks.dogSpeed, d * 3) : 0
   const wantX = d > 1e-6 ? (dx / d) * v : 0
   const wantY = d > 1e-6 ? (dy / d) * v : 0
-  const k = Math.min(1, (DOG_ACCEL * dt) / DOG_SPEED)
+  const k = Math.min(1, (DOG_ACCEL * state.perks.dogSpeed * dt) / DOG_SPEED)
   dog.vx += (wantX - dog.vx) * k
   dog.vy += (wantY - dog.vy) * k
   dog.x += dog.vx * dt

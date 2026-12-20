@@ -4,7 +4,7 @@ import { SHEARS_BONUS, WOOL_PRICE } from './config.ts'
 import type { DayResult } from './day.ts'
 import { NEW_PROGRESS, buyUpgrade, canBuy, completeDay, lambsAfter, priceOf, shearCoins } from './economy.ts'
 
-const result = (wool: number, home = 20): DayResult => ({ total: 20, home, ranAway: 20 - home, chased: 0, slippedIn: 0, wool, allHome: home === 20, stars: 2 })
+const result = (wool: number, home = 20): DayResult => ({ total: 20, home, ranAway: 20 - home, chased: 0, slippedIn: 0, wool, allHome: home === 20, stars: 2, milk: 0, cheese: 0, lambsHome: 0, herbs: 0, cabbageCost: 0, ramHome: false, ramWool: 0, goalMet: true, beforeDark: true, bonks: 0, villageWool: 0 })
 
 test('shearing turns the fleece of the sheep that came home into coins', () => {
   assert.equal(shearCoins(result(10), []), 10 * WOOL_PRICE)

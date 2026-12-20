@@ -1,6 +1,9 @@
 import {
   DOG_FEAR,
-  EAT_RATE,
+  FOG_STRAGGLER_LEASH,
+  MILK_RATE,
+  RAM_WOOL_BOOST,
+  TRAVEL_BOOST,
   HOME_HERD_BOOST,
   WOODS,
   GRAZE_MIN,
@@ -17,10 +20,9 @@ import {
   WOLF_FEAR,
   WOOL_CAP,
   WOOL_CAP_PRIZE,
-  WOOL_RATE,
 } from './config.ts'
 import type { DayEvent, DayState, Sheep } from './day.ts'
-import { grassAt, pushOut, tileIndex } from './valley.ts'
+import { KIND, grassAt, pushOut, streamAt, tileIndex } from './valley.ts'
 
 const SEPARATION = 2.4
 const NEIGHBOUR = 9
@@ -103,12 +105,16 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
   // after him to the forest; he walks back to it, or picks the walk home up again, afterwards.
   const minding = shepherd.chase < 0
   const homing = state.homing && minding
-  const regroup = (state.whistle.active > 0 && minding) || homing
+  // v1: on a long walk (TRAVEL_FROM) the flock closes up behind the shepherd and keeps his pace.
+  const travel = state.travel && minding
+  const regroup = (state.whistle.active > 0 && minding) || homing || travel
+  const { eat: eatRate, wool: woolRate } = state.rates
   const gateX = (valley.gate.x0 + valley.gate.x1) / 2
   const gateY = valley.gate.y
   const shepherdHome = insidePen(shepherd.x, shepherd.y)
   const anyPenned = sheep.some((o) => o.state === 'penned')
   const leader = sheep.find((o) => o.kind === 'leader' && o.state === 'out')
+  const shepherdSide = (shepherdHome ? gateY : shepherd.y) < streamAt(shepherdHome ? gateX : shepherd.x)
   for (const s of sheep) {
     if (s.state === 'gone') continue
     if (s.state === 'bolting') {
@@ -199,14 +205,21 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
     }
 
     // The shepherd: home, or the gate when he is inside the pen (the fence is in the way).
-    const inviteX = shepherdHome ? gateX : shepherd.x
-    const inviteY = shepherdHome ? gateY + 2 : shepherd.y
+    let inviteX = shepherdHome ? gateX : shepherd.x
+    let inviteY = shepherdHome ? gateY + 2 : shepherd.y
+    // v1: the stream between a sheep and him: it makes for the nearest bridge instead of standing at the bank.
+    const sheepSide = s.y < streamAt(s.x)
+    if (sheepSide !== shepherdSide && valley.bridges.length) {
+      const b = valley.bridges.reduce((a, c) => (Math.abs(c.x - s.x) + Math.abs(c.x - inviteX) < Math.abs(a.x - s.x) + Math.abs(a.x - inviteX) ? c : a))
+      inviteX = b.x
+      inviteY = b.y + (Math.abs(s.x - b.x) < 2.5 ? (sheepSide ? 6 : -6) : 0)
+    }
     const tsx = inviteX - s.x
     const tsy = inviteY - s.y
     const ds = Math.hypot(tsx, tsy)
-    const leash = s.kind === 'straggler' ? STRAGGLER_LEASH : SHEEP_LEASH
+    const leash = s.kind === 'straggler' ? (state.fog > 0.5 ? FOG_STRAGGLER_LEASH : STRAGGLER_LEASH) : SHEEP_LEASH
     if (!minding) s.following = false
-    else if (ds > leash || regroup) s.following = true
+    else if (ds > leash || (regroup && !(s.kind === 'straggler' && state.fog > 0.5 && ds > leash * 0.6))) s.following = true
     else if (ds < SHEEP_FOLLOW_FROM + 3) s.following = false
 
     const here = grassAt(valley, s.x, s.y)
@@ -240,19 +253,26 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
       const i = tileIndex(valley, s.x, s.y)
       const left = valley.grass[i]
       const q = valley.quality[i]
-      const eaten = Math.min(left, EAT_RATE * dt)
+      const eaten = Math.min(left, eatRate * dt)
       valley.grass[i] = left - eaten
       const before = Math.floor(s.wool * 4)
       // Wool grows with the square of grass quality: the far flower meadows are worth the walk.
-      const cap = q > 1 ? WOOL_CAP_PRIZE : WOOL_CAP
-      s.wool = Math.max(s.wool, Math.min(cap, s.wool + WOOL_RATE * q * q * (eaten / (EAT_RATE * dt)) * dt))
+      const kind = valley.kind[i]
+      const cap = q > 1 && kind !== KIND.cabbage ? WOOL_CAP_PRIZE : WOOL_CAP
+      s.wool = Math.max(s.wool, Math.min(cap, s.wool + woolRate * (s.kind === 'ram' ? RAM_WOOL_BOOST : 1) * q * q * (eaten / (eatRate * dt)) * dt))
       if (Math.floor(s.wool * 4) > before) events.push({ type: 'woolUp', sheep: s.id })
+      // v1: clover fills the udder (every ewe; the ram gives none).
+      if (kind === KIND.clover && s.kind !== 'ram' && s.milk < 1) {
+        const m = Math.floor(s.milk * 4)
+        s.milk = Math.min(1, s.milk + MILK_RATE * q * (eaten / (eatRate * dt)) * dt)
+        if (Math.floor(s.milk * 4) > m) events.push({ type: 'milkUp', sheep: s.id })
+      }
     } else {
       s.grazing = false
       let pull = 0
       if (ds > SHEEP_FOLLOW_FROM && minding) pull = Math.min(1, (ds - SHEEP_FOLLOW_FROM) / 8)
       if (s.following) pull = Math.max(pull, 0.75)
-      const speed = SHEEP_WALK * (homing ? HOME_HERD_BOOST : regroup ? 1.15 : 1) * (s.kind === 'leader' ? 1.1 : 1)
+      const speed = SHEEP_WALK * (homing ? HOME_HERD_BOOST : travel ? TRAVEL_BOOST : regroup ? 1.15 : 1) * (s.kind === 'leader' ? 1.1 : 1)
       const follow = s.kind === 'straggler' && !homing ? 0.75 : 1
       if (ds > 1e-6) {
         wantX = (tsx / ds) * pull * speed * follow
@@ -296,7 +316,7 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
     }
     wantX += sepX * 6 + fleeX
     wantY += sepY * 6 + fleeY
-    integrate(s, wantX, wantY, threat ? SHEEP_FLEE : SHEEP_WALK * (homing ? HOME_HERD_BOOST * 1.1 : 1.2), dt)
+    integrate(s, wantX, wantY, threat ? SHEEP_FLEE : SHEEP_WALK * (homing ? HOME_HERD_BOOST * 1.1 : travel ? TRAVEL_BOOST * 1.1 : 1.2), dt)
     pushOut(valley, s, SHEEP_RADIUS, false)
 
     if (!s.wentOut && Math.hypot(s.x - gateX, s.y - gateY) > 22) s.wentOut = true

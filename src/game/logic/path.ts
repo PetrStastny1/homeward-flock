@@ -35,6 +35,9 @@ function gridFor(valley: Valley): Grid {
         const q = closestOnSegment(p, bank.a, bank.b)
         if (Math.hypot(p.x - q.x, p.y - q.y) < STREAM_HALF + CLEARANCE) b = true
       }
+      // v1: the shepherd's paths go round the neighbour's cabbage (the sheep do not: that is the event).
+      const field = valley.cabbage
+      if (!b && field && p.x > field.x0 - 1.5 && p.x < field.x1 + 1.5 && p.y > field.y0 - 1.5 && p.y < field.y1 + 1.5) b = true
       for (const fence of valley.fences) {
         if (b) break
         const q = closestOnSegment(p, fence.a, fence.b)

@@ -1,15 +1,18 @@
-import { DAY_SECONDS, DUSK_AT, GOLDEN_AT, GRASS_REGROW, HOME_CALL_LEAD, HOME_WALK, NIGHT_GRACE, NIGHT_HOME_RADIUS, NIGHT_STRAY_EVERY, NIGHT_STRAY_FROM, PEN, PURSUIT_REPLAN, PURSUIT_TIMEOUT, SHEPHERD_ACCEL, SHEPHERD_SPEED, STEP, WHISTLE_COOLDOWN, WHISTLE_SECONDS, recipeForDay, type DayRecipe, type UpgradeId } from './config.ts'
+import { CABBAGE_COST, DAY_SECONDS, DUSK_AT, EAT_RATE, GOLDEN_AT, GRASS_REGROW, HOME_CALL_LEAD, HOME_MEADOW_RADIUS, HOME_WALK, LEVEL_EAT_RATE, LEVEL_GRASS_REGROW, LEVEL_WOOL_RATE, NIGHT_GRACE, NIGHT_HOME_RADIUS, NIGHT_STRAY_EVERY, NIGHT_STRAY_FROM, PEN, PURSUIT_REPLAN, PURSUIT_TIMEOUT, SHEPHERD_ACCEL, SHEPHERD_SPEED, STEP, TRAVEL_FROM, WHISTLE_COOLDOWN, WHISTLE_SECONDS, WOOL_RATE, recipeForDay, type DayRecipe, type UpgradeId } from './config.ts'
+import { stepEvents, type Lamb } from './events.ts'
+import { goalMet, type Perks } from './goals.ts'
+import type { LevelSpec } from './level.ts'
 import { stepDogs } from './dog.ts'
 import { boltSheep, flockCentre, stepSheep } from './flock.ts'
 import { seeded, type Rng } from './rng.ts'
 import { clearLine, findPath } from './path.ts'
-import { homeGoal, updateHomeTrip } from './home.ts'
+import { homeGoal, pathLength, updateHomeTrip } from './home.ts'
 import { PURSUIT_SPEED, pursuable, pursuitAim, returnToFlock, startPursuit } from './pursuit.ts'
 import { createValley, pushOut, type Valley } from './valley.ts'
 import type { Vec } from './vec.ts'
 import { stepWolves } from './wolves.ts'
 
-export type SheepKind = 'leader' | 'follower' | 'straggler'
+export type SheepKind = 'leader' | 'follower' | 'straggler' | 'ram'
 /** out: on the pasture; bolting: running from a wolf into the forest; gone: in the forest until morning; penned: home. */
 export type SheepState = 'out' | 'bolting' | 'gone' | 'penned'
 
@@ -51,6 +54,10 @@ export interface Sheep extends Body {
   bolt: Vec | null
   /** v6: slipped off in the dark after sunset (counts as left out, not as taken by a wolf). */
   strayed: boolean
+  /** v1: milk from clover, 0 … 1 (cheese at the dairy). */
+  milk: number
+  /** v1: lent by the village to make up the level's flock (its fleece sells for less). */
+  village: boolean
 }
 
 export type DogJob = 'heel' | 'fetch' | 'wolf' | 'command'
@@ -118,6 +125,16 @@ export type DayEvent =
   | { type: 'bolt'; sheep: number }
   | { type: 'rescued'; sheep: number }
   | { type: 'penned'; sheep: number }
+  /** v1: a lost lamb was found, and brought home. */
+  | { type: 'lambFound'; lamb: number }
+  | { type: 'lambHome'; lamb: number }
+  /** v1: the shepherd picked a herb bunch. */
+  | { type: 'herb'; herb: number }
+  /** v1: once a second while sheep are in the neighbour's cabbage. */
+  | { type: 'cabbage'; sheep: number }
+  /** v1: an udder fills a quarter on clover. */
+  | { type: 'milkUp'; sheep: number }
+  | { type: 'fog'; on: boolean }
   | { type: 'end' }
 
 export interface DayResult {
@@ -132,6 +149,21 @@ export interface DayResult {
   wool: number
   allHome: boolean
   stars: number
+  /** v1 level results. */
+  milk: number
+  cheese: number
+  lambsHome: number
+  herbs: number
+  /** Coins the neighbour charged for his cabbage. */
+  cabbageCost: number
+  ramHome: boolean
+  ramWool: number
+  goalMet: boolean
+  beforeDark: boolean
+  /** Wolves given the crook. */
+  bonks: number
+  /** Wool of the village's sheep (sells for less). */
+  villageWool: number
 }
 
 export interface DayState {
@@ -171,11 +203,32 @@ export interface DayState {
   home: { travel: number; departAt: number; checkedAt: number; called: boolean }
   /** The Home button is on: the shepherd leads the flock to the pen; a wolf tap interrupts it, then it resumes. */
   homing: boolean
+  /** v1: the level being played (null on a prototype day). */
+  level: LevelSpec | null
+  /** v1: what the salaš buildings do on the pasture. */
+  perks: Perks
+  /** v1 grazing rates (levels graze slower and deplete harder than the prototype days). */
+  rates: { wool: number; eat: number; regrow: number }
+  /** v1: the shepherd is walking far (the flock closes up and keeps pace). */
+  travel: boolean
+  lambs: Lamb[]
+  herbsPicked: boolean[]
+  /** Sheep-seconds spent in the cabbage. */
+  cabbage: number
+  /** Fog thickness 0 … 1. */
+  fog: number
+  bonks: number
 }
 
 export interface DayOptions {
   day: number
   seed: number
+  /** v1: play this level (its seed, flock, meadows, wolves, event and goal) instead of a prototype day. */
+  level?: LevelSpec
+  /** v1: the salaš (tiers of the buildings); overrides `upgrades`. */
+  perks?: Perks
+  /** v1: how many of the flock are the player's own (the rest are lent by the village). */
+  own?: number
   upgrades?: readonly UpgradeId[]
   /** Overrides the day's flock size (performance checks with 40 sheep). */
   sheep?: number
@@ -183,19 +236,29 @@ export interface DayOptions {
   assist?: boolean
 }
 
+/** The prototype's three upgrades as perks. */
+export function perksOf(upgrades: readonly UpgradeId[]): Perks {
+  const fence = upgrades.includes('fence')
+  return { fenced: fence, wolfFence: fence, meadowRadius: HOME_MEADOW_RADIUS, dogs: upgrades.includes('dog2') ? 2 : 1, dogSpeed: 1, bridge: false, dairy: 0 }
+}
+
 export function createDay(options: DayOptions): DayState {
-  const recipe = recipeForDay(options.day)
+  const level = options.level ?? null
+  const recipe: DayRecipe = level ?? recipeForDay(options.day)
   const upgrades = options.upgrades ?? []
-  const rand = seeded(options.seed)
-  const valley = createValley(recipe, options.seed, upgrades.includes('fence'))
+  const perks = options.perks ?? perksOf(upgrades)
+  const seed = level ? level.seed : options.seed
+  const rand = seeded(seed)
+  const valley = createValley(recipe, seed, perks.fenced, perks.bridge)
   const count = options.sheep ?? recipe.sheep
+  const own = options.own ?? count
   const gateX = (valley.gate.x0 + valley.gate.x1) / 2
   const sheep: Sheep[] = []
   for (let i = 0; i < count; i++) {
     // Morning: the flock waits in a loose bunch just outside the gate.
     const angle = rand() * Math.PI * 2
     const r = Math.sqrt(rand()) * (3 + count * 0.18)
-    const kind: SheepKind = i === 0 ? 'leader' : i % 6 === 3 ? 'straggler' : 'follower'
+    const kind: SheepKind = i === 0 ? 'leader' : level?.ram && i === 1 ? 'ram' : i % 6 === 3 ? 'straggler' : 'follower'
     sheep.push({
       id: i,
       x: gateX + Math.cos(angle) * r,
@@ -204,7 +267,7 @@ export function createDay(options: DayOptions): DayState {
       vy: 0,
       heading: -Math.PI / 2 + (rand() - 0.5),
       kind,
-      greed: kind === 'straggler' ? 0.85 + rand() * 0.15 : kind === 'leader' ? 0.5 : 0.15 + rand() * 0.3,
+      greed: kind === 'straggler' ? 0.85 + rand() * 0.15 : kind === 'leader' ? 0.5 : kind === 'ram' ? 1 : 0.15 + rand() * 0.3,
       wool: 0,
       state: 'out',
       wentOut: false,
@@ -213,20 +276,23 @@ export function createDay(options: DayOptions): DayState {
       wander: rand() * Math.PI * 2,
       bolt: null,
       strayed: false,
+      milk: 0,
+      // The village's sheep are the last ones (never the bell ewe or the ram).
+      village: i >= Math.max(2, own),
     })
   }
-  const dogCount = upgrades.includes('dog2') ? 2 : 1
+  const dogCount = perks.dogs
   const dogs: Dog[] = []
   for (let i = 0; i < dogCount; i++) {
     dogs.push({ x: gateX + (i === 0 ? -6 : 6), y: PEN.y0 - 5, vx: 0, vy: 0, heading: -Math.PI / 2, job: 'heel', target: -1, command: null, commandUntil: 0, barkCooldown: 0 })
   }
   const state: DayState = {
-    day: options.day,
-    seed: options.seed,
+    day: level ? level.id : options.day,
+    seed,
     recipe,
     upgrades,
     valley,
-    length: DAY_SECONDS,
+    length: recipe.length ?? DAY_SECONDS,
     time: 0,
     started: false,
     accumulator: 0,
@@ -245,8 +311,17 @@ export function createDay(options: DayOptions): DayState {
     golden: false,
     dusk: false,
     night: false,
-    home: { travel: 0, departAt: DAY_SECONDS, checkedAt: -1, called: false },
+    home: { travel: 0, departAt: recipe.length ?? DAY_SECONDS, checkedAt: -1, called: false },
     homing: false,
+    level,
+    perks,
+    rates: level ? { wool: LEVEL_WOOL_RATE, eat: LEVEL_EAT_RATE, regrow: LEVEL_GRASS_REGROW } : { wool: WOOL_RATE, eat: EAT_RATE, regrow: GRASS_REGROW },
+    travel: false,
+    lambs: (level?.lambs ?? []).map((p, id) => ({ id, x: p.x, y: p.y, vx: 0, vy: 0, heading: Math.PI / 2, state: 'lost' as const })),
+    herbsPicked: valley.herbs.map(() => false),
+    cabbage: 0,
+    fog: 0,
+    bonks: 0,
   }
   state.flock = flockCentre(state)
   updateHomeTrip(state, [])
@@ -310,8 +385,11 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
   }
 
   state.flock = flockCentre(state)
+  const sh = state.shepherd
+  state.travel = !!state.level && !state.homing && sh.chase < 0 && !!sh.dest && pathLength(sh, sh.path) > TRAVEL_FROM
   updateHomeTrip(state, events)
   regrow(state)
+  if (state.level) stepEvents(state, dt, events)
   stepSheep(state, dt, events)
   stepDogs(state, dt, events)
   stepWolves(state, dt, events)
@@ -360,7 +438,7 @@ const REGROW_EVERY = 30
 function regrow(state: DayState): void {
   if (Math.round(state.time / STEP) % REGROW_EVERY !== 0) return
   const grass = state.valley.grass
-  const add = GRASS_REGROW * STEP * REGROW_EVERY
+  const add = state.rates.regrow * STEP * REGROW_EVERY
   for (let i = 0; i < grass.length; i++) if (grass[i] < 1) grass[i] = Math.min(1, grass[i] + add)
 }
 
@@ -490,21 +568,51 @@ export function finishDay(state: DayState, events: DayEvent[]): void {
   let chased = 0
   let wool = 0
   let slippedIn = 0
+  let milk = 0
+  let villageWool = 0
+  let ramHome = false
+  let ramWool = 0
   const gateX = (state.valley.gate.x0 + state.valley.gate.x1) / 2
   for (const s of state.sheep) {
     const nearHome = s.state === 'out' && Math.hypot(s.x - gateX, s.y - state.valley.gate.y) < NIGHT_HOME_RADIUS
     if (s.state === 'penned' || nearHome) {
       home++
       wool += s.wool
+      milk += s.milk
+      if (s.village) villageWool += s.wool
+      if (s.kind === 'ram') {
+        ramHome = true
+        ramWool = s.wool
+      }
       if (nearHome) slippedIn++
     } else if (s.state === 'out' || s.strayed) ranAway++
     else chased++
   }
   const allHome = home === state.sheep.length
   const beforeDark = state.time < state.length
-  const stars = (beforeDark ? 1 : 0) + (ranAway + chased === 0 ? 1 : 0) + (wool >= state.recipe.woolTarget ? 1 : 0)
-  state.result = { total: state.sheep.length, home, ranAway, chased, slippedIn, wool, allHome, stars }
+  const lambsHome = state.lambs.filter((l) => l.state === 'home' || (l.state === 'following' && Math.hypot(l.x - gateX, l.y - state.valley.gate.y) < NIGHT_HOME_RADIUS)).length
+  const herbs = state.herbsPicked.filter(Boolean).length
+  const cheese = cheeseFrom(milk, state.perks.dairy)
+  const result: DayResult = { total: state.sheep.length, home, ranAway, chased, slippedIn, wool, allHome, stars: 0, milk, cheese, lambsHome, herbs, cabbageCost: Math.round(state.cabbage * CABBAGE_COST), ramHome, ramWool, goalMet: false, beforeDark, bonks: state.bonks, villageWool }
+  if (state.level) {
+    const level = state.level
+    result.goalMet = goalMet(level, result)
+    const allIn = allHome && lambsHome === state.lambs.length
+    result.stars = result.goalMet ? 1 + (allIn && beforeDark ? 1 : 0) + (allIn && beforeDark && wool >= level.bonusWool ? 1 : 0) : 0
+  } else {
+    result.goalMet = true
+    result.stars = (beforeDark ? 1 : 0) + (ranAway + chased === 0 ? 1 : 0) + (wool >= state.recipe.woolTarget ? 1 : 0)
+  }
+  state.result = result
   events.push({ type: 'end' })
+}
+
+/** Milk the dairy needs per cheese, by its tier (0: no dairy yet). */
+export const MILK_PER_CHEESE = [Infinity, 3, 2.5, 2] as const
+
+export function cheeseFrom(milk: number, dairy: number): number {
+  const per = MILK_PER_CHEESE[Math.max(0, Math.min(3, dairy))]
+  return Number.isFinite(per) ? Math.floor(milk / per + 1e-6) : 0
 }
 
 /**

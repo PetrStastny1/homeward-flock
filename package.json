@@ -12,7 +12,9 @@
     "test": "node --test \"src/**/*.test.ts\"",
     "test:e2e": "playwright test",
     "sim": "node tools/sim.ts",
-    "perf:logic": "node tools/perf-logic.ts"
+    "perf:logic": "node tools/perf-logic.ts",
+    "levels": "node tools/levels.ts",
+    "economy": "node tools/economy.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
