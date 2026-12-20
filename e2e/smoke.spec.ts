@@ -128,7 +128,9 @@ test('nightfall ends a lost level: flock counted, wool sold, the salaš still lo
     for (const sheep of s.sheep) sheep.y = 40
     s.time = s.length + 20 - 0.05
   })
-  await expect(page.getByTestId('results')).toBeVisible()
+  // look2: in a GPU-less browser the lowest rung runs ~6 fps and the day clock steps at most 0.1 s a frame, so the
+  // 1.2 s settle and the ending pause can take longer than the default 5 s.
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 15_000 })
   await expect(page.getByTestId('home-count')).toHaveText('0')
   await expect(page.getByTestId('results')).toContainText('Cíl nesplněn')
   await expect(page.getByTestId('next-day')).toHaveCount(0)

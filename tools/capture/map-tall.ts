@@ -1,0 +1,16 @@
+// look2: the whole level map in one tall screenshot (checks the seams between the painted copies).
+// Usage: node tools/capture/map-tall.ts   (dev server on 48331; writes /tmp/hf/maptall.png)
+import { chromium } from '@playwright/test'
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome' })
+const page = await (await browser.newContext({ viewport: { width: 390, height: 2600 }, deviceScaleFactor: 1 })).newPage()
+await page.goto('http://127.0.0.1:48331/?manual&test')
+await page.waitForFunction(() => 'captureFrame' in window)
+await page.evaluate(() => { const h = (window as any).homeward; h.setQuality(4); h.openMap() })
+await page.waitForTimeout(1500)
+const h = await page.evaluate(() => document.querySelector('.map-trail')!.getBoundingClientRect().height)
+await page.setViewportSize({ width: 390, height: Math.ceil(h) + 10 })
+await page.waitForTimeout(800)
+await page.evaluate(() => { document.querySelector('.map-scroll')!.scrollTop = 0 })
+await page.screenshot({ path: '/tmp/hf/maptall.png' })
+console.log('h', h)
+await browser.close()

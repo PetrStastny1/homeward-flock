@@ -33,6 +33,8 @@ export interface TitleActions {
 /** Title: Continue (when there is a saved game), New game, Settings. */
 export function titleScreen(continueDay: number | null, actions: TitleActions): HTMLElement {
   const root = el('div', 'screen title')
+  // look2: the owner's painted title picture (shepherd, collie, flock, the cabin ahead); the logo sits in its sky.
+  root.style.backgroundImage = `url(${import.meta.env.BASE_URL}art/title.webp)`
   const head = el('div')
   head.append(el('h1', 'logo', t('title')), el('p', 'tagline', t('tagline')))
   const bottom = el('div', 'title-actions menu-stack')

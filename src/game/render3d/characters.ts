@@ -1,4 +1,4 @@
-import { AnimationMixer, Box3, Color, Group, Mesh, MeshBasicMaterial, MeshToonMaterial, Object3D, Vector3, type AnimationAction, type AnimationClip, type Material, type MeshStandardMaterial } from 'three'
+import { AnimationMixer, Box3, Color, Group, Mesh, MeshBasicMaterial, MeshToonMaterial, Object3D, Quaternion, Vector3, type AnimationAction, type AnimationClip, type Material, type MeshStandardMaterial } from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
@@ -148,6 +148,9 @@ function animalForward(gltf: GLTF): Vector3 {
   return head.sub(tail).setY(0).normalize()
 }
 
+/** look2 lying pose (the sphinx pose of a resting collie): radians round the dog's right, the drop in model units (tuned by eye). */
+const LIE = { body: -0.05, upper: -1.5, lower: 0.3, back: -1.2, backLower: 2.4, neck: 0.3, drop: 1.3 }
+
 export interface CanineSpec {
   /** Nose-to-tail length, metres, before the pasture's figure scale. */
   length: number
@@ -163,6 +166,13 @@ export class ModelCanine implements CanineFigure {
   private readonly animator: Animator
   private readonly head: Object3D | null
   private readonly spec: CanineSpec
+  /** look2: lying down (0 … 1, eased): the sit clip with the chest lowered and the forelegs stretched out. */
+  private lie = 0
+  private readonly model: Object3D
+  private readonly baseY: number
+  private readonly lieBones: { body?: Object3D; upper: Object3D[]; lower: Object3D[]; back: Object3D[]; backLower: Object3D[]; neck?: Object3D }
+  /** The clip's own rotations of the bones the lying pose turns (a clip that leaves a bone alone would let the turn pile up). */
+  private lieRest: { bone: Object3D; q: Quaternion }[] = []
 
   constructor(gltf: GLTF, materials: Map<string, Material>, spec: CanineSpec) {
     const { root, model, mixer } = instance(gltf, materials, spec.length, 'length', animalForward(gltf))
@@ -171,6 +181,39 @@ export class ModelCanine implements CanineFigure {
     this.head = model.getObjectByName('Head') ?? null
     this.animator = new Animator(mixer, gltf.animations)
     this.animator.play('idle')
+    this.model = model
+    this.baseY = model.position.y
+    const bone = (name: string) => model.getObjectByName(name) ?? undefined
+    this.lieBones = {
+      body: bone('Body'),
+      upper: ['FrontUpperLegL', 'FrontUpperLegR'].map(bone).filter((b): b is Object3D => !!b),
+      lower: ['FrontLowerLegL', 'FrontLowerLegR'].map(bone).filter((b): b is Object3D => !!b),
+      back: ['BackLegL', 'BackLegR'].map(bone).filter((b): b is Object3D => !!b),
+      backLower: ['BackUpperLegL', 'BackUpperLegR'].map(bone).filter((b): b is Object3D => !!b),
+      neck: bone('Neck1'),
+    }
+  }
+
+  /** Turns a bone by `angle` round a world axis (applied after the clip each frame, so it never accumulates). */
+  private static turn(bone: Object3D, axis: Vector3, angle: number): void {
+    const parent = bone.parent!.getWorldQuaternion(new Quaternion())
+    const delta = new Quaternion().setFromAxisAngle(axis, angle)
+    bone.quaternion.premultiply(parent.clone().invert().multiply(delta).multiply(parent))
+    bone.updateMatrixWorld(true)
+  }
+
+  private applyLie(k: number): void {
+    const { body, upper, lower, back, backLower, neck } = this.lieBones
+    this.root.updateMatrixWorld(true)
+    // The dog's own right (its forward is +x of the root).
+    const right = new Vector3(0, 0, 1).applyQuaternion(this.root.getWorldQuaternion(new Quaternion()))
+    if (body) ModelCanine.turn(body, right, LIE.body * k)
+    for (const b of upper) ModelCanine.turn(b, right, LIE.upper * k)
+    for (const b of lower) ModelCanine.turn(b, right, LIE.lower * k)
+    for (const b of back) ModelCanine.turn(b, right, LIE.back * k)
+    for (const b of backLower) ModelCanine.turn(b, right, LIE.backLower * k)
+    if (neck) ModelCanine.turn(neck, right, LIE.neck * k)
+    this.model.position.y = this.baseY - LIE.drop * k
   }
 
   pose(mode: CanineMode, speed: number, dt: number, _t: number, reduceMotion: boolean): void {
@@ -182,6 +225,7 @@ export class ModelCanine implements CanineFigure {
         this.animator.play('idle')
         break
       case 'sit':
+      case 'lie':
         this.animator.play(this.animator.has('sit') ? 'sit' : 'idle')
         break
       case 'stunned':
@@ -195,7 +239,13 @@ export class ModelCanine implements CanineFigure {
         else if (speed < runFrom) this.animator.play('walk', Math.min(2.2, Math.max(0.6, speed / (walkSpeed * scale))))
         else this.animator.play('run', Math.min(1.8, Math.max(0.7, speed / (runSpeed * scale))))
     }
+    for (const r of this.lieRest) r.bone.quaternion.copy(r.q)
     this.animator.update(reduceMotion ? dt * 0.5 : dt)
+    const { body, upper, lower, back, backLower, neck } = this.lieBones
+    this.lieRest = [body, neck, ...upper, ...lower, ...back, ...backLower].filter((b): b is Object3D => !!b).map((bone) => ({ bone, q: bone.quaternion.clone() }))
+    this.lie += ((mode === 'lie' ? 1 : 0) - this.lie) * Math.min(1, dt * 3)
+    if (this.lie > 0.01) this.applyLie(this.lie)
+    else this.model.position.y = this.baseY
   }
 
   headWorld(forward = 0.25): Vector3 {

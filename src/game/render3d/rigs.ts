@@ -184,7 +184,8 @@ export class ShepherdRig {
 
 let rigCount = 0
 
-export type CanineMode = 'move' | 'sit' | 'stalk' | 'flee' | 'stunned' | 'watch'
+/** look2: 'lie' = the collie lies down when idle a while (Petr's reference). */
+export type CanineMode = 'move' | 'sit' | 'lie' | 'stalk' | 'flee' | 'stunned' | 'watch'
 
 export class CanineRig {
   readonly root = new Group()
@@ -225,7 +226,7 @@ export class CanineRig {
     const run = Math.min(1, speed / 8)
     this.phase += dt * (3 + speed * 1.25)
     const p = this.phase
-    const sit = mode === 'sit' ? 1 : 0
+    const sit = mode === 'sit' || mode === 'lie' ? 1 : 0
     this.sitAmount += (sit - this.sitAmount) * Math.min(1, dt * 6)
     const s = this.sitAmount
     this.bark = Math.max(0, this.bark - dt)
@@ -254,6 +255,7 @@ export class CanineRig {
     let tailWag = 0
     switch (mode) {
       case 'sit':
+      case 'lie':
       case 'watch':
         headYaw = Math.sin(t * 0.7 + this.phase * 0.01) * 0.45 * m
         tailWag = Math.sin(t * 9) * 0.5 * m

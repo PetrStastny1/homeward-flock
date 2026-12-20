@@ -14,6 +14,7 @@ import {
   Fog,
   HemisphereLight,
   IcosahedronGeometry,
+  InstancedBufferAttribute,
   InstancedMesh,
   LinearFilter,
   Matrix4,
@@ -48,15 +49,11 @@ import { KIND, streamAt, type Valley } from '../logic/valley.ts'
 import type { Buildings, BuildingId, CosmeticId } from '../logic/salas.ts'
 import { buildLevelProps, buildSalas, salasSpot, type LevelProps } from './salas3d.ts'
 import {
-  beechGeometry,
   bellGeometry,
   bridgeGeometry,
   bushGeometry,
-  daisyGeometry,
-  lupinGeometry,
   fleeceGeometry,
   flowerClumpGeometry,
-  flowerGeometry,
   hutGeometry,
   legGeometry,
   mountainGeometry,
@@ -72,6 +69,7 @@ export { loadCharacterModels } from './characters.ts'
 import { CharacterFactory, type CanineFigure, type CharacterModels, type ShepherdFigure } from './characters.ts'
 import { ShepherdRig, dogRig, rimMaterial, wolfRig, type CanineMode, type RimMaterial } from './rigs.ts'
 import { DOG_SCALE, SHEEP_SCALE, SHEPHERD_SCALE, WOLF_SCALE } from './scale.ts'
+import { artTexture, bigCrownGeometry, bigTrunkGeometry, CARD, flowerAtlas, flowerCardGeometry, flowerCardMaterial, homePinTexture, loadBoulder, touristMarkTexture, woolFleece } from './look2.ts'
 import { barkTexture, eyesTexture, plusWoolTexture, softDot, starTexture } from './textures.ts'
 
 /** Texels per grass tile along each side: enough for flowers and noise, few enough to upload often. */
@@ -91,6 +89,14 @@ const DASH_GAP = 0.75
 const SWING_SECONDS = 0.55
 /** Half the side of the shadow map's box round the view, metres. */
 const SHADOW_HALF = 42
+/** look2: the two big field rocks nearest the way up to the stream carry the tourist mark (captures find them too). */
+export function markedRocks(rocks: readonly { x: number; y: number; r: number }[]): number[] {
+  const at = (i: number) => Math.hypot(rocks[i].x - MARK_TRAIL.x, rocks[i].y - MARK_TRAIL.y)
+  return [...rocks.keys()].filter((i) => rocks[i].r > 1.2).sort((a, b) => at(a) - at(b)).slice(0, 2)
+}
+const MARK_TRAIL = { x: 100, y: 80 }
+/** look2: the far cabin in a clearing at the head of the valley (valley metres, beyond the forest margin). */
+const FAR_CABIN = { x: 104, y: -6 }
 
 interface Light {
   at: number
@@ -109,9 +115,10 @@ interface Light {
  */
 const LIGHT: readonly Light[] = [
   // Look pass: warm from the start (Petr's reference is a golden late afternoon), golden by mid-day.
-  { at: 0, skyTop: '#86bce6', sky: '#f3e6cc', sun: '#ffe7bf', sunPower: 2.6, hemiSky: '#fff0d8', hemiGround: '#7fa652', hemiPower: 1.3 },
-  { at: 0.3, skyTop: '#7db7e4', sky: '#f6e2bd', sun: '#ffe2b0', sunPower: 2.8, hemiSky: '#fff0d6', hemiGround: '#82aa55', hemiPower: 1.3 },
-  { at: GOLDEN_AT, skyTop: '#8fb6e0', sky: '#fcd9a4', sun: '#ffcf86', sunPower: 2.9, hemiSky: '#ffe8c8', hemiGround: '#8aa858', hemiPower: 1.25 },
+  { at: 0, skyTop: '#7fb9e8', sky: '#f6e2c0', sun: '#ffd9a0', sunPower: 3.0, hemiSky: '#ffeccc', hemiGround: '#86a04e', hemiPower: 1.1 },
+  // look2: a warmer, lower golden light (the reference's late afternoon): an amber sun, a cream sky light.
+  { at: 0.3, skyTop: '#78b4e6', sky: '#f8ddb0', sun: '#ffcf86', sunPower: 3.3, hemiSky: '#ffe6bf', hemiGround: '#8a9c4c', hemiPower: 1.05 },
+  { at: GOLDEN_AT, skyTop: '#86b2e0', sky: '#fdd39a', sun: '#ffbf6a', sunPower: 3.3, hemiSky: '#ffdfb4', hemiGround: '#8e9a4e', hemiPower: 1.0 },
   { at: DUSK_AT, skyTop: '#8a9ad6', sky: '#f6c7a8', sun: '#ffe6c6', sunPower: 1.9, hemiSky: '#e8e8ee', hemiGround: '#7c8a78', hemiPower: 1.2 },
   { at: 0.86, skyTop: '#5f6fb8', sky: '#c3b2dc', sun: '#dcdcec', sunPower: 1.4, hemiSky: '#d6dbf4', hemiGround: '#6f7f8c', hemiPower: 1.15 },
   { at: 1, skyTop: '#3e4d94', sky: '#93a2d8', sun: '#c4ccff', sunPower: 1.05, hemiSky: '#bcc8f4', hemiGround: '#5d6e86', hemiPower: 1.1 },
@@ -142,14 +149,13 @@ const srgb = (hex: string) => new Color(hex).convertLinearToSRGB()
 const tmpA = new Color()
 /** Grazed-down turf: darker, browner and short, so a grazed patch reads at a glance; it greens again as it regrows. */
 const GRAZED = srgb('#9a9152')
-const POOR = srgb('#93c566')
-const GOOD = srgb('#7fbc59')
-const LUSH = srgb('#5aa84b')
+const POOR = srgb('#86b954')
+const GOOD = srgb('#6eac44')
+const LUSH = srgb('#4e9a38')
 const FOREST_FLOOR = srgb('#5d8449')
 const DIRT = srgb('#d6c293')
 const FLOWER_HEX = ['#fff6c8', '#ffd34d', '#c9a2ef', '#ffffff', '#ff9fb0']
 const FLOWERS = FLOWER_HEX.map(srgb)
-const FLOWER_TINTS = FLOWER_HEX.map((c) => new Color(c))
 /** Tuft tints in three's linear space. */
 const TUFT_GOOD = new Color('#7cb85a')
 const TUFT_LUSH = new Color('#5aa548')
@@ -191,8 +197,9 @@ float gNoise(vec2 p) {
         `#include <map_fragment>
 float broad = gNoise(vGround * 0.09) * 0.6 + gNoise(vGround * 0.23) * 0.4;
 float fine = gNoise(vGround * 2.7);
-diffuseColor.rgb *= 0.86 + 0.2 * broad + 0.08 * fine;
-diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.06, 1.02, 0.86), smoothstep(0.55, 0.8, broad) * 0.6);`,
+diffuseColor.rgb *= 0.7 + 0.32 * broad + 0.1 * fine;
+diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.04, 0.74), smoothstep(0.55, 0.82, broad) * 0.7);
+diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.9, 0.82), smoothstep(0.42, 0.2, broad) * 0.6);`,
       )
   }
   return material
@@ -231,7 +238,7 @@ function ribbon(line: readonly Vector3[], half: number): BufferGeometry {
 
 /** Moving water: the mottled ground trick with a drifting ripple and a bright glint, one uniform for time. */
 function waterMaterial(time: { value: number }): MeshLambertMaterial {
-  const material = new MeshLambertMaterial({ color: '#5aa7d6', emissive: '#1d4f73', emissiveIntensity: 0.35, transparent: true, opacity: 0.92 })
+  const material = new MeshLambertMaterial({ color: '#5aa7d6', emissive: '#1d4f73', emissiveIntensity: 0.35, transparent: true, opacity: 0.8 })
   material.onBeforeCompile = (shader) => {
     shader.uniforms.time = time
     shader.vertexShader = shader.vertexShader
@@ -315,6 +322,28 @@ export class Pasture {
   private readonly toon: MeshToonMaterial
   private readonly waterTime = { value: 0 }
   private readonly waterMaterial = waterMaterial(this.waterTime)
+  /** look2: the textured boulder (loaded), the meshes waiting for it, the bark, the home pin, the far cabin. */
+  private boulder: BufferGeometry | null = null
+  private readonly boulderMeshes: InstancedMesh[] = []
+  // The sun stands ahead of the camera, so the stones show their shade side: a little warm self-light keeps them grey, not black.
+  private readonly rockNormal = artTexture('boulder-n.webp', false)
+  private readonly barkNormal = artTexture('bark-n.webp', false)
+  private readonly boulderMap = artTexture('boulder.webp')
+  private readonly rockMaterial = new MeshLambertMaterial({ map: this.boulderMap, normalMap: this.rockNormal, normalScale: new Vector2(0.7, 0.7), emissive: '#6a6458', emissiveMap: this.boulderMap })
+  private readonly barkMaterial = new MeshLambertMaterial({ map: artTexture('bark.webp'), normalMap: this.barkNormal, color: '#d8c8b8' })
+  private readonly crownGeometry = bigCrownGeometry()
+  private readonly crownLod = bigCrownGeometry(true)
+  private readonly trunkGeometry = bigTrunkGeometry()
+  private readonly markMaterial = new MeshLambertMaterial({ map: touristMarkTexture(), polygonOffset: true, polygonOffsetFactor: -2 })
+  private readonly marks: { rock: { x: number; y: number; r: number }; turn: number; mesh: Mesh }[] = []
+  private readonly homePin: Sprite
+  private readonly homeRing: Mesh
+  private readonly farSmoke: { sprite: Sprite; age: number }[] = []
+  private readonly farSmokeFrom = new Vector3()
+  /** look2: the fleece texture, off on the lowest quality rung (three lookups a pixel). */
+  private readonly woolOn = { value: 1 }
+  /** look2: the painted flower cards share one atlas and one material (the breeze uses the water's clock). */
+  private readonly flowerMaterial = flowerCardMaterial(flowerAtlas(), this.waterTime)
   private readonly mountainMaterial = new MeshBasicMaterial({ vertexColors: true, fog: false })
   private readonly figure: RimMaterial
   private readonly wolfMaterial: RimMaterial
@@ -431,16 +460,22 @@ export class Pasture {
     this.scene.add(this.sky)
 
     // v1: the sheep's own material, which leaves out every other pixel near the shepherd (no sorting needed).
-    this.sheepMaterial = rimMaterial('#fff1d6', 0.28)
-    const rimCompile = this.sheepMaterial.onBeforeCompile
-    this.sheepMaterial.customProgramCacheKey = () => 'rim-sheep-see-through'
-    this.sheepMaterial.onBeforeCompile = (shader, renderer) => {
-      rimCompile.call(this.sheepMaterial, shader, renderer)
-      shader.uniforms.seeThrough = this.seeThrough
-      shader.vertexShader = `varying vec3 vSheepWorld;\n${shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef USE_INSTANCING\nvSheepWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\n#else\nvSheepWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif')}`
-      shader.fragmentShader = `uniform vec3 seeThrough;\nvarying vec3 vSheepWorld;\n${shader.fragmentShader.replace('void main() {', `void main() {\n  if (seeThrough.z > 0.5 && distance(vSheepWorld.xz, seeThrough.xy) < ${SEE_THROUGH.toFixed(1)} && vSheepWorld.z > seeThrough.y - 0.8 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 1.0) discard;`)}`
+    const seeThrough = (material: RimMaterial, key: string) => {
+      const rimCompile = material.onBeforeCompile
+      material.customProgramCacheKey = () => key
+      material.onBeforeCompile = (shader, renderer) => {
+        rimCompile.call(material, shader, renderer)
+        shader.uniforms.seeThrough = this.seeThrough
+        shader.vertexShader = `varying vec3 vSheepWorld;\n${shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef USE_INSTANCING\nvSheepWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\n#else\nvSheepWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif')}`
+        shader.fragmentShader = `uniform vec3 seeThrough;\nvarying vec3 vSheepWorld;\n${shader.fragmentShader.replace('void main() {', `void main() {\n  if (seeThrough.z > 0.5 && distance(vSheepWorld.xz, seeThrough.xy) < ${SEE_THROUGH.toFixed(1)} && vSheepWorld.z > seeThrough.y - 0.8 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 1.0) discard;`)}`
+      }
+      return material
     }
-    this.fleece = new InstancedMesh(fleeceGeometry(), this.sheepMaterial, MAX_SHEEP + MAX_LAMBS)
+    this.sheepMaterial = seeThrough(rimMaterial('#fff1d6', 0.28), 'rim-sheep-see-through')
+    // look2: the fleece has its own material with the painted wool texture (tri-planar, see look2.ts).
+    const fleeceMaterial = seeThrough(rimMaterial('#fff1d6', 0.32), 'rim-fleece-see-through')
+    woolFleece(fleeceMaterial, artTexture('wool.webp'), this.woolOn)
+    this.fleece = new InstancedMesh(fleeceGeometry(), fleeceMaterial, MAX_SHEEP + MAX_LAMBS)
     this.heads = new InstancedMesh(sheepHeadGeometry(), this.sheepMaterial, MAX_SHEEP + MAX_LAMBS)
     this.legs = new InstancedMesh(legGeometry(), this.sheepMaterial, (MAX_SHEEP + MAX_LAMBS) * 4)
     this.bellMaterial = new MeshLambertMaterial({ color: '#ffffff', vertexColors: true })
@@ -450,6 +485,10 @@ export class Pasture {
     this.shadows = new InstancedMesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shadowMaterial, MAX_SHEEP + MAX_LAMBS + 2 + MAX_DOGS + MAX_WOLVES)
     this.shadows.renderOrder = 1
     for (const m of [this.fleece, this.heads, this.legs]) m.castShadow = true
+    this.fleece.name = 'sheep'
+    this.heads.name = 'sheep'
+    this.legs.name = 'sheep'
+    this.shadows.name = 'blob-shadows'
     for (const m of [this.fleece, this.heads, this.legs, this.bell, this.shadows]) {
       m.frustumCulled = false
       m.count = 0
@@ -570,7 +609,99 @@ export class Pasture {
       this.smoke.push({ sprite, age: i / 7 })
       this.scene.add(sprite)
     }
+    // look2: the home pin over the gate and its golden ring on the ground (Petr's reference).
+    this.homePin = new Sprite(new SpriteMaterial({ map: homePinTexture(), transparent: true, depthWrite: false }))
+    this.homePin.center.set(0.5, 0)
+    this.homePin.scale.set(2.1, 2.6, 1)
+    this.homePin.renderOrder = 4
+    this.homeRing = new Mesh(new RingGeometry(0.72, 1, 48).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: '#ffd34d', transparent: true, opacity: 0.85, depthWrite: false, blending: AdditiveBlending }))
+    this.homeRing.renderOrder = 2
+    this.scene.add(this.homePin, this.homeRing)
+    for (let i = 0; i < 8; i++) {
+      const sprite = new Sprite(new SpriteMaterial({ map: this.dot, color: '#f4efe8', transparent: true, depthWrite: false }))
+      this.farSmoke.push({ sprite, age: i / 8 })
+      this.scene.add(sprite)
+    }
     this.buildBackdrop()
+    loadBoulder().then(
+      (g) => {
+        this.boulder = g
+        for (const mesh of this.boulderMeshes) this.useBoulder(mesh)
+        this.placeMarks()
+      },
+      () => undefined,
+    )
+  }
+
+  /** Swaps a rock mesh to the textured boulder once it is in. */
+  private useBoulder(mesh: InstancedMesh): void {
+    if (!this.boulder) return
+    if (mesh.geometry !== this.boulder) mesh.geometry.dispose()
+    mesh.geometry = this.boulder
+    mesh.material = this.rockMaterial
+  }
+
+  /** A rock mesh: the boulder when loaded, the painted low-poly stone until then. */
+  private rockMesh(count: number): InstancedMesh {
+    const mesh = new InstancedMesh(this.boulder ?? rockGeometry(), this.boulder ? this.rockMaterial : this.toon, Math.max(1, count))
+    this.boulderMeshes.push(mesh)
+    mesh.name = 'rocks'
+    return mesh
+  }
+
+  /** The tourist marks: painted on the rock's face towards the pen, found by a ray at the boulder. */
+  private placeMarks(): void {
+    if (!this.boulder || !this.valley) return
+    const W = this.valley.width
+    const L = this.valley.length
+    const probe = new Mesh(this.boulder)
+    for (const mark of this.marks) {
+      const { rock, turn, mesh } = mark
+      probe.position.set(rock.x - W / 2, -0.12 * rock.r, rock.y - L / 2)
+      probe.rotation.set(0, turn, 0)
+      probe.scale.set(rock.r, rock.r * 1.1, rock.r)
+      probe.updateMatrixWorld()
+      this.raycaster.set(new Vector3(rock.x - W / 2 - 0.2 * rock.r, 0.55 * rock.r, rock.y - L / 2 + rock.r * 3), new Vector3(0, 0, -1))
+      const hit = this.raycaster.intersectObject(probe)[0]
+      mesh.visible = !!hit
+      if (!hit?.face) continue
+      const normal = hit.face.normal.clone().transformDirection(probe.matrixWorld)
+      mesh.position.copy(hit.point).addScaledVector(normal, 0.03)
+      mesh.lookAt(hit.point.clone().add(normal))
+    }
+  }
+
+  /** look2: big broadleaf trees (crown and barked trunk, two instanced draw calls for all of them). */
+  private plantBigTrees(at: readonly Matrix4[], parent: Object3D, shadows: boolean, lod = false): void {
+    if (!at.length) return
+    if (lod) {
+      // The forest edge: one cheap mesh, crown and painted trunk together, no shadow.
+      const mesh = new InstancedMesh(this.crownLod, this.toon, at.length)
+      mesh.name = 'bigtree-lod'
+      at.forEach((m, i) => mesh.setMatrixAt(i, m))
+      mesh.computeBoundingSphere()
+      parent.add(mesh)
+      return
+    }
+    const crown = new InstancedMesh(this.crownGeometry, this.toon, at.length)
+    const trunk = new InstancedMesh(this.trunkGeometry, this.barkMaterial, at.length)
+    crown.name = 'bigtree-crown'
+    trunk.name = 'bigtree-trunk'
+    const colour = new Color()
+    let k = at.length * 7
+    at.forEach((m, i) => {
+      crown.setMatrixAt(i, m)
+      trunk.setMatrixAt(i, m)
+      k = (k * 16807) % 2147483647
+      const v = (k / 2147483647) * 0.18
+      crown.setColorAt(i, colour.setRGB(0.9 + v, 0.92 + v * 0.6, 0.85 + v))
+    })
+    for (const mesh of [crown, trunk]) {
+      mesh.computeBoundingSphere()
+      mesh.castShadow = shadows
+      mesh.receiveShadow = false
+      parent.add(mesh)
+    }
   }
 
   /**
@@ -665,6 +796,7 @@ export class Pasture {
     const ground = new Mesh(new PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), mottledGround(new MeshLambertMaterial({ color: '#6a9a50' })))
     ground.position.y = -0.05
     ground.receiveShadow = true
+    ground.name = 'ground'
     this.scene.add(ground)
     const rand = seeded(42)
     const m = new Matrix4()
@@ -683,8 +815,9 @@ export class Pasture {
       const r = 35 + rand() * 50
       m.compose(new Vector3(x - W / 2, -r * 0.55, y - L / 2), q.setFromAxisAngle(up, rand() * 6), new Vector3(r, r * (0.7 + rand() * 0.45), r))
       hills.setMatrixAt(i, m)
-      hills.setColorAt(i, colour.set(rand() < 0.5 ? '#4f8650' : '#5f9455').lerp(tmpA.set('#86aeb0'), Math.min(1, out / 200)))
+      hills.setColorAt(i, colour.set(rand() < 0.5 ? '#3f7a45' : '#4f8a4a').lerp(tmpA.set('#7fa6c4'), Math.min(1, out / 170)))
     }
+    hills.name = 'hills'
     this.scene.add(hills)
 
     // Mountains on the horizon, unfogged but tinted towards the sky each frame (aerial perspective).
@@ -692,18 +825,20 @@ export class Pasture {
     for (let i = 0; i < 22; i++) {
       const a = -Math.PI * 1.15 + (i / 22) * Math.PI * 1.3 + (rand() - 0.5) * 0.12
       const d = 380 + rand() * 120
-      ranges.push({ at: new Vector3(Math.cos(a) * d, -8, Math.sin(a) * d - 40), h: 110 + rand() * 130, r: 80 + rand() * 70 })
+      // look2: lower, so the sky shows above the far forest as in the reference.
+      ranges.push({ at: new Vector3(Math.cos(a) * d, -8, Math.sin(a) * d - 40), h: 75 + rand() * 85, r: 80 + rand() * 70 })
     }
     for (let i = 0; i < 8; i++) {
       const a = Math.PI * 0.15 + (i / 8) * Math.PI * 0.7
       const d = 380 + rand() * 80
-      ranges.push({ at: new Vector3(Math.cos(a) * d, -8, Math.sin(a) * d), h: 80 + rand() * 60, r: 90 + rand() * 50 })
+      ranges.push({ at: new Vector3(Math.cos(a) * d, -8, Math.sin(a) * d), h: 60 + rand() * 45, r: 90 + rand() * 50 })
     }
     const peaks = new InstancedMesh(mountainGeometry(3), this.mountainMaterial, ranges.length)
     ranges.forEach((r, i) => {
       peaks.setMatrixAt(i, m.compose(r.at.clone().setY(r.at.y + r.h / 2), q.setFromAxisAngle(up, rand() * 6), new Vector3(r.r, r.h, r.r)))
     })
     peaks.renderOrder = -1
+    peaks.name = 'peaks'
     this.scene.add(peaks)
 
     // The forest wall: every tree outside the valley, front rows full detail, back rows the cheap LOD. One
@@ -726,6 +861,8 @@ export class Pasture {
       if (inside) continue
       // Room by the salaš and the gate, so the pen is not walled in.
       if (y > PEN.y0 - 6 && x > PEN.x0 - 10 && x < hutX + 12 && y < L + 12) continue
+      // look2: a clearing at the head of the valley for the far cabin (seen ahead from the pasture).
+      if (y < FOREST_MARGIN && y > FAR_CABIN.y - 22 && Math.abs(x - FAR_CABIN.x) < 24 - Math.max(0, FAR_CABIN.y - 6 - y) * 0.5) continue
       const edge = Math.max(FOREST_MARGIN - x, x - (W - FOREST_MARGIN), FOREST_MARGIN - y, y - L)
       const side = x < FOREST_MARGIN - 1 ? 0 : x > W - FOREST_MARGIN + 1 ? 1 : y < FOREST_MARGIN ? 2 : 3
       const p = new Vector3(x - W / 2, 0, y - L / 2)
@@ -738,6 +875,7 @@ export class Pasture {
     const plant = (geometry: ReturnType<typeof spruceGeometry>, at: Vector3[], min: number, spread: number) => {
       if (!at.length) return
       const mesh = new InstancedMesh(geometry, this.toon, at.length)
+      mesh.name = geometry === spruceFar ? 'forest-far' : 'forest-near'
       at.forEach((p, i) => {
         const s = min + rand() * spread
         m.compose(p, q.setFromAxisAngle(up, rand() * 6), new Vector3(s, s * (0.9 + rand() * 0.35), s))
@@ -751,20 +889,37 @@ export class Pasture {
     const spruceFar = spruceFarGeometry()
     for (const list of near.values()) plant(spruce, list, 0.95, 0.8)
     for (const list of far.values()) plant(spruceFar, list, 1.0, 0.9)
-    plant(beechGeometry(), beeches, 0.85, 0.5)
+    // look2: the forest edge's broadleaves are the big reference tree.
+    this.plantBigTrees(
+      beeches.map((p) => {
+        const sc = 0.5 + rand() * 0.35
+        return new Matrix4().compose(p, q.setFromAxisAngle(up, rand() * 6), new Vector3(sc, sc * (0.9 + rand() * 0.2), sc))
+      }),
+      this.scene,
+      false,
+      true,
+    )
 
     // The stream: a pebbly bed and the water above it, a ribbon along the meander; two plank bridges.
     const line: Vector3[] = []
     for (let x = -60; x <= W + 60; x += 2) line.push(new Vector3(x - W / 2, 0, streamAt(x) - L / 2))
-    const bed = new Mesh(ribbon(line, STREAM_HALF + 0.9), new MeshLambertMaterial({ color: '#b3a582' }))
+    // look2: a pebbly bed (Poly Haven's aerial rocks, mapped by world position) under clearer water.
+    const bedGeometry = ribbon(line, STREAM_HALF + 0.9)
+    const bp = bedGeometry.getAttribute('position')
+    const bedUv = new Float32Array(bp.count * 2)
+    for (let i = 0; i < bp.count; i++) bedUv.set([bp.getX(i) / 4, bp.getZ(i) / 4], i * 2)
+    bedGeometry.setAttribute('uv', new Float32BufferAttribute(bedUv, 2))
+    const bed = new Mesh(bedGeometry, new MeshLambertMaterial({ map: artTexture('pebbles.webp'), color: '#e8dcc4' }))
     bed.position.y = 0.025
     const water = new Mesh(ribbon(line, STREAM_HALF), this.waterMaterial)
     water.position.y = 0.06
     bed.renderOrder = 1
     water.renderOrder = 1
+    bed.name = water.name = 'stream'
     this.scene.add(bed, water)
     for (const x of BRIDGES) {
       const bridge = new Mesh(bridgeGeometry(), this.toon)
+      bridge.name = 'bridge'
       const slope = Math.atan2(streamAt(x + 1) - streamAt(x - 1), 2)
       bridge.position.set(x - W / 2, 0, streamAt(x) - L / 2)
       bridge.rotation.y = Math.PI / 2 - slope
@@ -772,8 +927,42 @@ export class Pasture {
       this.scene.add(bridge)
     }
 
+    // look2: the far cabin at the head of the valley, its smoke, broadleaves beside it, rocks along the stream.
+    const cabin = new Mesh(hutGeometry(), this.toon)
+    cabin.name = 'cabin'
+    cabin.position.set(FAR_CABIN.x - W / 2, 0, FAR_CABIN.y - L / 2)
+    cabin.rotation.y = Math.PI + 0.25
+    cabin.scale.setScalar(1.35)
+    cabin.castShadow = true
+    this.scene.add(cabin)
+    cabin.updateMatrixWorld()
+    this.farSmokeFrom.set(2.4, 6.4, 1.1).applyMatrix4(cabin.matrixWorld)
+    const beside: Matrix4[] = []
+    for (const [dx, dy, sc] of [
+      [-17, -4, 0.8],
+      [15, -7, 0.7],
+      [-26, 2, 0.6],
+      [24, 1, 0.65],
+    ] as const) beside.push(new Matrix4().compose(new Vector3(FAR_CABIN.x + dx - W / 2, 0, FAR_CABIN.y + dy - L / 2), q.setFromAxisAngle(up, dx), new Vector3(sc, sc, sc)))
+    this.plantBigTrees(beside, this.scene, true)
+    const stones = this.rockMesh(90)
+    let nStones = 0
+    for (let i = 0; i < 400 && nStones < 90; i++) {
+      const x = FOREST_MARGIN + rand() * (W - 2 * FOREST_MARGIN)
+      if (BRIDGES.some((b) => Math.abs(b - x) < BRIDGE_WIDTH)) continue
+      const side = rand() < 0.5 ? -1 : 1
+      const y = streamAt(x) + side * (STREAM_HALF + 0.2 + rand() * 1.1)
+      const sc = 0.22 + rand() * rand() * 0.6
+      stones.setMatrixAt(nStones++, m.compose(new Vector3(x - W / 2, -0.15 * sc, y - L / 2), q.setFromAxisAngle(up, rand() * 6), new Vector3(sc, sc * (0.7 + rand() * 0.5), sc)))
+    }
+    stones.count = nStones
+    stones.computeBoundingSphere()
+    stones.receiveShadow = true
+    this.scene.add(stones)
+
     // The salaš beside the pen, with chimney smoke, a lit window at dusk and a lantern post at the gate.
     const hut = new Mesh(hutGeometry(), this.toon)
+    hut.name = 'cabin'
     hut.position.set(hutX - W / 2, 0, (PEN.y0 + PEN.y1) / 2 - L / 2)
     hut.rotation.y = Math.PI / 2
     this.scene.add(hut)
@@ -788,6 +977,9 @@ export class Pasture {
     lamp.position.set(gateX, 3.35, PEN.y0 - L / 2 - 0.6)
     this.penLight.position.set(gateX, 4, PEN.y0 - L / 2 + 2)
     this.penGlow.position.set(gateX, 3.35, PEN.y0 - L / 2 - 0.6)
+    const gateMid = (PEN.x0 + PEN.x1) / 2 - W / 2
+    this.homePin.position.set(gateMid, 5.2, PEN.y0 - L / 2 - 1)
+    this.homeRing.position.set(gateMid, 0.08, PEN.y0 - L / 2 - 2.5)
     this.scene.add(post, lamp)
   }
 
@@ -795,14 +987,16 @@ export class Pasture {
   private prepare(valley: Valley): void {
     if (valley === this.valley) return
     this.valley = valley
+    // Shared look2 resources (the boulder, the big tree, their materials, the flower atlas) stay.
+    const shared = new Set<unknown>([this.toon, this.rockMaterial, this.barkMaterial, this.flowerMaterial, this.markMaterial, this.boulder, this.crownGeometry, this.trunkGeometry])
     for (const child of this.valleyGroup.children) {
       if (!(child instanceof Mesh)) {
         // The level props share their materials; only their geometry is theirs.
         child.traverse((o) => (o instanceof Mesh ? o.geometry.dispose() : undefined))
         continue
       }
-      child.geometry.dispose()
-      for (const material of [child.material].flat()) if (material !== this.toon) material.dispose()
+      if (!shared.has(child.geometry)) child.geometry.dispose()
+      for (const material of [child.material].flat()) if (!shared.has(material)) material.dispose()
     }
     this.valleyGroup.clear()
     this.grassTexture?.dispose()
@@ -832,6 +1026,7 @@ export class Pasture {
     for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i))
     meadow.position.y = 0.01
     meadow.receiveShadow = true
+    meadow.name = 'meadow'
     this.valleyGroup.add(meadow)
 
     // Tufts on every tile worth grazing.
@@ -865,6 +1060,8 @@ export class Pasture {
         tufts.setColorAt(nTufts++, colour.copy(TUFT_GOOD).lerp(TUFT_LUSH, Math.min(1, q)).multiplyScalar(0.9 + rand() * 0.2))
       }
     })
+    tufts.name = 'tufts'
+    blooms.name = 'blooms'
     tufts.count = nTufts
     blooms.count = nBlooms
     this.tufts = tufts
@@ -872,17 +1069,30 @@ export class Pasture {
     this.placeTufts(true)
     this.valleyGroup.add(tufts, blooms)
 
-    const rocks = new InstancedMesh(rockGeometry(), this.toon, Math.max(1, valley.rocks.length))
+    // look2: the field rocks are the textured boulder (about 2 m across at scale 1, so scale = radius).
+    for (let i = this.boulderMeshes.length - 1; i >= 0; i--) if (!this.boulderMeshes[i].parent) this.boulderMeshes.splice(i, 1)
+    this.marks.length = 0
+    const rocks = this.rockMesh(valley.rocks.length)
     const m = new Matrix4()
     const q = new Quaternion()
     valley.rocks.forEach((rock, i) => {
-      m.compose(new Vector3(rock.x - W / 2, rock.r * 0.25, rock.y - L / 2), q.setFromAxisAngle(new Vector3(0, 1, 0), i * 1.7), new Vector3(rock.r, rock.r * (0.8 + (i % 3) * 0.15), rock.r))
+      m.compose(new Vector3(rock.x - W / 2, -0.12 * rock.r, rock.y - L / 2), q.setFromAxisAngle(new Vector3(0, 1, 0), i * 1.7), new Vector3(rock.r, rock.r * (0.95 + (i % 3) * 0.15), rock.r))
       rocks.setMatrixAt(i, m)
     })
+    // The red-white tourist mark on the two rocks nearest the trail up to the stream and the far cabin.
+    const marked = markedRocks(valley.rocks)
+    for (const i of marked) {
+      const rock = valley.rocks[i]
+      const mesh = new Mesh(new PlaneGeometry(0.55, 0.42).scale(Math.min(1.6, rock.r * 0.5), Math.min(1.6, rock.r * 0.5), 1), this.markMaterial)
+      mesh.visible = false
+      this.marks.push({ rock: { ...rock, r: rock.r }, turn: i * 1.7, mesh })
+      this.valleyGroup.add(mesh)
+    }
     rocks.count = valley.rocks.length
     rocks.castShadow = true
     rocks.receiveShadow = true
     this.valleyGroup.add(rocks)
+    this.placeMarks()
 
     // Woodland groves round the core (the logic keeps bodies off their trunks), with bushes at their feet.
     const groveRand = seeded(valley.trees.length * 13 + 1)
@@ -898,12 +1108,13 @@ export class Pasture {
         groveBush.push(new Matrix4().compose(new Vector3(t.x - W / 2 + (groveRand() - 0.5) * 4, 0, t.y - L / 2 + (groveRand() - 0.5) * 4), q.setFromAxisAngle(new Vector3(0, 1, 0), groveRand() * 6), new Vector3(b, b, b)))
       }
     }
+    this.plantBigTrees(groveBeech.map((mm) => mm.clone().scale(new Vector3(0.62, 0.62, 0.62))), this.valleyGroup, true)
     for (const [geometry, list] of [
       [spruceGeometry(), groveSpruce],
-      [beechGeometry(), groveBeech],
       [bushGeometry(), groveBush],
     ] as const) {
       const mesh = new InstancedMesh(geometry, this.toon, Math.max(1, list.length))
+      mesh.name = 'grove'
       list.forEach((mm, i) => {
         mesh.setMatrixAt(i, mm)
         mesh.setColorAt(i, colour.setRGB(0.88 + groveRand() * 0.18, 0.9 + groveRand() * 0.14, 0.86 + groveRand() * 0.18))
@@ -930,11 +1141,12 @@ export class Pasture {
     posts.forEach((p, i) => postMesh.setMatrixAt(i, p))
     const railMesh = new InstancedMesh(railGeometry(), this.toon, rails.length)
     rails.forEach((p, i) => railMesh.setMatrixAt(i, p))
+    postMesh.name = 'fence'
+    railMesh.name = 'fence'
     this.valleyGroup.add(postMesh, railMesh)
 
     // Decoration on the plain pasture: grass clumps and single flowers that nobody grazes, for texture.
     const clumps: Matrix4[] = []
-    const decoBlooms: { m: Matrix4; c: Color }[] = []
     const deco = seeded(valley.rocks.length * 31 + 5)
     for (let i = 0; i < 2800; i++) {
       const x = FOREST_MARGIN + deco() * (W - 2 * FOREST_MARGIN)
@@ -944,20 +1156,15 @@ export class Pasture {
       if (x > PEN.x0 - 1 && x < PEN.x1 + 1 && y > PEN.y0 - 4) continue
       const s = 0.5 + deco() * 0.5
       const mm = new Matrix4().compose(new Vector3(x - W / 2, 0, y - L / 2), q.setFromAxisAngle(new Vector3(0, 1, 0), deco() * 6), new Vector3(s, s * (0.8 + deco() * 0.5), s))
-      if (deco() < 0.25) decoBlooms.push({ m: mm, c: FLOWER_TINTS[Math.floor(deco() * FLOWER_TINTS.length)] })
-      else clumps.push(mm)
+      clumps.push(mm)
     }
     const clumpMesh = new InstancedMesh(tuftGeometry(), this.toon, Math.max(1, clumps.length))
     clumps.forEach((mm, i) => {
       clumpMesh.setMatrixAt(i, mm)
       clumpMesh.setColorAt(i, colour.copy(TUFT_GOOD).multiplyScalar(0.85 + deco() * 0.25))
     })
-    const bloomMesh = new InstancedMesh(flowerGeometry(), this.toon, Math.max(1, decoBlooms.length))
-    decoBlooms.forEach((b, i) => {
-      bloomMesh.setMatrixAt(i, b.m)
-      bloomMesh.setColorAt(i, b.c)
-    })
-    this.valleyGroup.add(clumpMesh, bloomMesh)
+    clumpMesh.name = 'clumps'
+    this.valleyGroup.add(clumpMesh)
     this.plantWildflowers(valley)
     // v1 level props: the cabbage field, herb bunches, the shortcut bridge.
     this.props = buildLevelProps(valley, this.toon)
@@ -975,8 +1182,8 @@ export class Pasture {
     const W = valley.width
     const L = valley.length
     const rand = seeded(valley.rocks.length * 7 + 11)
-    const lupins: Matrix4[] = []
-    const daisies: { m: Matrix4; yellow: boolean }[] = []
+    // look2: every flower is a painted card (two crossed quads, 4 triangles) from one atlas, one draw call.
+    const cards: { m: Matrix4; cell: number }[] = []
     const q = new Quaternion()
     const up = new Vector3(0, 1, 0)
     const free = (x: number, y: number) => {
@@ -987,63 +1194,106 @@ export class Pasture {
       if (c && x > c.x0 - 1 && x < c.x1 + 1 && y > c.y0 - 1 && y < c.y1 + 1) return false
       return !valley.rocks.some((r) => Math.hypot(r.x - x, r.y - y) < r.r * 0.9)
     }
+    const SIZE = [
+      [0.95, 1.35],
+      [1.05, 0.78],
+      [0.95, 0.66],
+      [0.95, 0.85],
+    ] as const
+    const place = (x: number, y: number, cell: number, s: number) => {
+      const [w, h] = SIZE[cell]
+      cards.push({ m: new Matrix4().compose(new Vector3(x - W / 2, 0, y - L / 2), q.setFromAxisAngle(up, rand() * 6), new Vector3(w * s, h * s * (0.85 + rand() * 0.3), w * s)), cell })
+    }
     // Drift centres: along the forest edges, by the rocks and the stream, and some out on the meadows.
     const centres: { x: number; y: number; r: number }[] = []
-    for (let i = 0; i < 110; i++) {
+    for (let i = 0; i < 150; i++) {
       const edge = rand()
       const x = edge < 0.5 ? (rand() < 0.5 ? FOREST_MARGIN + rand() * 10 : W - FOREST_MARGIN - rand() * 10) : FOREST_MARGIN + rand() * (W - 2 * FOREST_MARGIN)
       centres.push({ x, y: FOREST_MARGIN + rand() * (L - FOREST_MARGIN - 6), r: 3 + rand() * 6 })
     }
-    for (const r of valley.rocks) if (rand() < 0.7) centres.push({ x: r.x + (rand() - 0.5) * 4, y: r.y + r.r + 1, r: 2.5 + rand() * 2 })
-    for (let x = FOREST_MARGIN; x < W - FOREST_MARGIN; x += 9) centres.push({ x, y: streamAt(x) + (rand() < 0.5 ? -1 : 1) * (STREAM_HALF + 2.5), r: 2.5 })
+    for (const r of valley.rocks) if (rand() < 0.85) centres.push({ x: r.x + (rand() - 0.5) * 4, y: r.y + r.r + 1, r: 2.5 + rand() * 2.5 })
+    for (let x = FOREST_MARGIN; x < W - FOREST_MARGIN; x += 7) centres.push({ x, y: streamAt(x) + (rand() < 0.5 ? -1 : 1) * (STREAM_HALF + 2.5), r: 2.8 })
     for (const c of centres) {
-      const n = Math.round(c.r * c.r * 1.1)
+      const n = Math.round(c.r * c.r * 1.6)
+      // One drift is mostly one kind (lupins in clumps, daisies in sheets), with a few others mixed in.
+      const main = rand() < 0.4 ? CARD.lupin : rand() < 0.6 ? CARD.daisy : CARD.buttercup
       for (let i = 0; i < n; i++) {
         const a = rand() * Math.PI * 2
         const d = Math.sqrt(rand()) * c.r
         const x = c.x + Math.cos(a) * d
         const y = c.y + Math.sin(a) * d
         if (!free(x, y)) continue
-        const s = 0.8 + rand() * 0.7
-        const m = new Matrix4().compose(new Vector3(x - W / 2, 0, y - L / 2), q.setFromAxisAngle(up, rand() * 6), new Vector3(s, s * (0.85 + rand() * 0.4), s))
         const pick = rand()
-        if (pick < 0.38) lupins.push(m)
-        else daisies.push({ m, yellow: pick > 0.78 })
+        place(x, y, pick < 0.62 ? main : pick < 0.78 ? CARD.grass : pick < 0.9 ? CARD.daisy : CARD.buttercup, 0.8 + rand() * 0.6)
       }
     }
-    // A thin sprinkle everywhere else.
-    for (let i = 0; i < 1800; i++) {
+    // A sprinkle everywhere else (the reference's meadow is never bare).
+    for (let i = 0; i < 5200; i++) {
       const x = FOREST_MARGIN + rand() * (W - 2 * FOREST_MARGIN)
       const y = FOREST_MARGIN + rand() * (L - FOREST_MARGIN)
       if (!free(x, y)) continue
-      const s = 0.7 + rand() * 0.5
-      daisies.push({ m: new Matrix4().compose(new Vector3(x - W / 2, 0, y - L / 2), q.setFromAxisAngle(up, rand() * 6), new Vector3(s, s, s)), yellow: rand() < 0.35 })
+      const pick = rand()
+      place(x, y, pick < 0.4 ? CARD.daisy : pick < 0.62 ? CARD.buttercup : pick < 0.92 ? CARD.grass : CARD.lupin, 0.65 + rand() * 0.45)
     }
-    const shuffle = <T>(list: T[]) => {
-      for (let i = list.length - 1; i > 0; i--) {
-        const j = Math.floor(rand() * (i + 1))
-        ;[list[i], list[j]] = [list[j], list[i]]
-      }
-      return list
+    for (let i = cards.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1))
+      ;[cards[i], cards[j]] = [cards[j], cards[i]]
     }
+    const geometry = flowerCardGeometry()
+    const cell = new Float32Array(cards.length)
+    cards.forEach((c, i) => (cell[i] = c.cell))
+    geometry.setAttribute('cell', new InstancedBufferAttribute(cell, 1))
+    const mesh = new InstancedMesh(geometry, this.flowerMaterial, Math.max(1, cards.length))
+    mesh.name = 'flowers'
     const colour = new Color()
-    const lupinMesh = new InstancedMesh(lupinGeometry(), this.toon, Math.max(1, lupins.length))
-    shuffle(lupins).forEach((m, i) => {
-      lupinMesh.setMatrixAt(i, m)
-      const hue = rand()
-      lupinMesh.setColorAt(i, colour.set(hue < 0.55 ? '#8f6ad8' : hue < 0.85 ? '#a77be6' : '#d889c8'))
+    cards.forEach((c, i) => {
+      mesh.setMatrixAt(i, c.m)
+      mesh.setColorAt(i, colour.setScalar(0.86 + rand() * 0.2))
     })
-    const daisyMesh = new InstancedMesh(daisyGeometry(), this.toon, Math.max(1, daisies.length))
-    shuffle(daisies).forEach((d, i) => {
-      daisyMesh.setMatrixAt(i, d.m)
-      daisyMesh.setColorAt(i, colour.set(d.yellow ? '#ffd03a' : '#ffffff'))
-    })
-    for (const [mesh, full] of [[lupinMesh, lupins.length], [daisyMesh, daisies.length]] as const) {
-      mesh.computeBoundingSphere()
-      this.wildflowers.push({ mesh, full })
-      this.valleyGroup.add(mesh)
-    }
+    mesh.computeBoundingSphere()
+    this.wildflowers.push({ mesh, full: cards.length })
+    this.valleyGroup.add(mesh)
     this.setVegetation(this.vegetation)
+  }
+
+  /**
+   * look2 budget check (test hook): counts the draw calls and triangles of the next frame by what drew them
+   * (object name, else geometry type), the shadow pass included.
+   */
+  drawBreakdown(): Promise<Record<string, { calls: number; triangles: number }>> {
+    const renderer = this.renderer as WebGLRenderer & { renderBufferDirect: (...a: unknown[]) => void }
+    const original = renderer.renderBufferDirect
+    const out: Record<string, { calls: number; triangles: number }> = {}
+    renderer.renderBufferDirect = function (this: unknown, ...args: unknown[]) {
+      const geometry = args[2] as BufferGeometry
+      const object = args[4] as Object3D & { count?: number; isInstancedMesh?: boolean }
+      const key = object.name || `${object.type}:${geometry.type}`
+      const tris = ((geometry.index?.count ?? geometry.getAttribute('position')?.count ?? 0) / 3) * (object.isInstancedMesh ? (object.count ?? 1) : 1)
+      const slot = (out[key] ??= { calls: 0, triangles: 0 })
+      slot.calls++
+      slot.triangles += Math.round(tris)
+      return original.apply(this, args as never)
+    }
+    // Counted over whole frames from the next one on, then averaged per frame.
+    const from = this.frameNo + 1
+    return new Promise((resolve) => {
+      let start = -1
+      const wait = () => {
+        if (start < 0 && this.frameNo >= from) {
+          for (const k of Object.keys(out)) delete out[k]
+          start = this.frameNo
+        }
+        if (start < 0 || this.frameNo < start + 3) return void setTimeout(wait, 2)
+        renderer.renderBufferDirect = original
+        const frames = this.frameNo - start
+        for (const v of Object.values(out)) {
+          v.calls = Math.round(v.calls / frames)
+          v.triangles = Math.round(v.triangles / frames)
+        }
+        resolve(out)
+      }
+      wait()
+    })
   }
 
   /** True when WebGL runs on a software rasteriser (no GPU): the adaptive quality starts at its lowest rung. */
@@ -1074,6 +1324,19 @@ export class Pasture {
   }
 
   private setVegetation(share: number): void {
+    // look2: the lowest rung (no flowers) also drops the fleece texture and the normal maps, and the far smoke.
+    const lite = share === 0
+    if ((this.woolOn.value === 0) !== lite) {
+      this.woolOn.value = lite ? 0 : 1
+      this.rockMaterial.normalMap = lite ? null : this.rockNormal
+      this.barkMaterial.normalMap = lite ? null : this.barkNormal
+      this.rockMaterial.needsUpdate = this.barkMaterial.needsUpdate = true
+      for (const s of this.farSmoke.slice(4)) s.sprite.visible = !lite
+      // The far forest, hills and mountains are left out (the haze hides the cut): a GPU-less browser lands here.
+      this.camera.far = lite ? 280 : 700
+      this.camera.updateProjectionMatrix()
+      this.sky.scale.setScalar(lite ? 0.5 : 1)
+    }
     this.vegetation = share
     for (const w of this.wildflowers) w.mesh.count = Math.round(w.full * share)
   }
@@ -1247,16 +1510,22 @@ export class Pasture {
 
     const light = lightAt(f)
     this.waterTime.value = reduceMotion ? 0 : now
-    this.mountainMaterial.color.set('#ffffff').lerp(light.sky, 0.45)
+    this.mountainMaterial.color.set('#ffffff').lerp(light.skyTop, 0.42)
     this.skyMaterial.uniforms.top.value.copy(light.skyTop)
     this.skyMaterial.uniforms.horizon.value.copy(light.sky)
     this.sky.position.copy(this.camera.position)
-    this.fog.color.copy(light.sky)
+    // look2: the haze leans to the sky's blue, so the far forest and hills recede as in the reference.
+    this.fog.color.copy(light.sky).lerp(light.skyTop, 0.38)
     // v1 fog: the valley's haze closes in (the HUD greys the screen round the shepherd on top of it).
     if (state.fog > 0) this.fog.color.lerp(tmpB.set('#dfe5e8'), state.fog)
     const reach = Math.max(0, this.viewDistance - 40)
     this.fog.near = 95 + reach - 50 * state.fog
     this.fog.far = 340 + reach * 1.5 - 230 * state.fog
+    // The lowest rung draws only to 280 m: the haze closes before that.
+    if (this.woolOn.value === 0) {
+      this.fog.near = Math.min(this.fog.near, 120)
+      this.fog.far = Math.min(this.fog.far, 270)
+    }
     this.hemi.color.copy(light.hemiSky)
     this.hemi.groundColor.copy(light.hemiGround)
     this.hemi.intensity = light.hemiPower
@@ -1296,6 +1565,17 @@ export class Pasture {
       s.sprite.scale.setScalar(0.9 + s.age * 3)
       ;(s.sprite.material as SpriteMaterial).opacity = Math.sin(s.age * Math.PI) * 0.55
     }
+
+    for (const s of this.farSmoke) {
+      s.age += dt / 7
+      if (s.age >= 1) s.age -= 1
+      s.sprite.position.set(this.farSmokeFrom.x + s.age * 4, this.farSmokeFrom.y + s.age * 11, this.farSmokeFrom.z - s.age * 2)
+      s.sprite.scale.setScalar(1.4 + s.age * 5)
+      ;(s.sprite.material as SpriteMaterial).opacity = Math.sin(s.age * Math.PI) * 0.7
+    }
+    // The home pin bobs over the gate, its ring breathes.
+    this.homePin.position.y = 5.2 + (reduceMotion ? 0 : Math.sin(now * 2.2) * 0.25)
+    this.homeRing.scale.setScalar(2.6 + (reduceMotion ? 0 : Math.sin(now * 2.2) * 0.2))
 
     // Flock.
     const m = new Matrix4()
@@ -1488,7 +1768,8 @@ export class Pasture {
       rig.root.visible = true
       const v = Math.hypot(dog.vx, dog.vy)
       this.dogStill[i] = v < 0.5 ? this.dogStill[i] + dt : 0
-      const mode: CanineMode = this.dogStill[i] > 0.6 ? 'sit' : 'move'
+      // look2: sits when it stops, lies down when idle a while (Petr's reference).
+      const mode: CanineMode = this.dogStill[i] > 3 ? 'lie' : this.dogStill[i] > 0.6 ? 'sit' : 'move'
       rig.root.position.set(dog.x - W / 2, 0, dog.y - L / 2)
       rig.root.rotation.y = -dog.heading
       rig.pose(mode, v, dt, now, reduceMotion)
@@ -1641,11 +1922,16 @@ export class Pasture {
     this.camera.layers.set(0)
     this.renderer.render(this.scene, this.camera)
     this.renderer.autoClear = false
+    // look2: the shadow map is drawn once a frame (each render() call would redraw it: three passes were three
+    // shadow maps, about a third of the draw calls).
+    const shadowAuto = this.renderer.shadowMap.autoUpdate
+    this.renderer.shadowMap.autoUpdate = false
     this.camera.layers.set(1)
     this.scene.overrideMaterial = this.xray
     this.renderer.render(this.scene, this.camera)
     this.scene.overrideMaterial = null
     this.renderer.render(this.scene, this.camera)
+    this.renderer.shadowMap.autoUpdate = shadowAuto
     this.renderer.autoClear = true
     this.camera.layers.set(0)
     this.drawMs = performance.now() - drawStart

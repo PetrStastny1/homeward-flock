@@ -14,7 +14,8 @@
     "sim": "node tools/sim.ts",
     "perf:logic": "node tools/perf-logic.ts",
     "levels": "node tools/levels.ts",
-    "economy": "node tools/economy.ts"
+    "economy": "node tools/economy.ts",
+    "assets": "python3 -I tools/assets.py && node tools/boulder.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

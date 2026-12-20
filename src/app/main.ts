@@ -15,7 +15,7 @@ import type { Pasture } from '../game/render3d/pasture.ts'
 import { SHEPHERD_SCALE, WOLF_SCALE } from '../game/render3d/scale.ts'
 import { Hud } from '../ui/hud.ts'
 import { confirmScreen, noWebglScreen, pauseScreen, settingsScreen, titleScreen } from '../ui/screens.ts'
-import { BUILDING_ICON, dayCard, levelResults, mapScreen, salasScreen, toast } from '../ui/levels-ui.ts'
+import { buildingIcon, cosmeticIcon, dayCard, levelResults, mapScreen, salasScreen, toast } from '../ui/levels-ui.ts'
 import { currentLocale, detectLocale, setLocale, t, type TextKey } from '../i18n/i18n.ts'
 
 type Mode = 'title' | 'map' | 'card' | 'day' | 'paused' | 'ending' | 'results' | 'shop' | 'settings'
@@ -653,9 +653,9 @@ function openSalas(back: () => void): void {
         pasture?.celebrate(o.kind === 'building' ? o.id : null)
         openSalas(back)
         if (o.kind === 'building') {
-          toast(BUILDING_ICON[o.id], `${t(`building.${o.id}` as TextKey)} ${'I'.repeat(o.tier)}`, t('built'), true)
+          toast(buildingIcon(o.id), `${t(`building.${o.id}` as TextKey)} ${'I'.repeat(o.tier)}`, t('built'), true)
           screen.querySelector(`[data-testid="building-${o.id}"]`)?.classList.add('just-built')
-        } else toast('gift', t(`cosmetic.${o.id}` as TextKey), t('bought'), true)
+        } else toast(cosmeticIcon(o.id), t(`cosmetic.${o.id}` as TextKey), t('bought'), true)
       },
       wear: (id: CosmeticId) => {
         const p = saved.progress
@@ -823,9 +823,9 @@ function adaptQuality(realDt: number): void {
 }
 
 /** Camera tilt while playing (radians from straight down): steeper than v3, so the way ahead and the meadows show. */
-const PLAY_PITCH = 1.17
+const PLAY_PITCH = 1.22
 /** Look pass: behind and above the shepherd, the pasture reaching to the hills (Petr's reference); closer than v4. */
-const PLAY_DISTANCE = 0.8
+const PLAY_DISTANCE = 1.0
 /** The map looks down on the valley more steeply, like a painted map. */
 const MAP_PITCH = 0.78
 /** How far up the trail the map is scrolled (0 … 1). */
@@ -875,6 +875,11 @@ function cameraGoal(portrait: boolean): { x: number; y: number; zoom: number } {
   return { x: base.x + (tx / gap) * lead, y: base.y + (ty / gap) * lead, zoom }
 }
 
+/** look2: screens whose painted picture covers the whole phone screen (the valley is not drawn under them). */
+function paintedCover(): boolean {
+  return mode === 'map' || mode === 'shop' || mode === 'title'
+}
+
 function frame(now: number): void {
   const began = performance.now()
   const realDt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : STEP
@@ -921,8 +926,8 @@ function frame(now: number): void {
     const zoom = mode === 'map' ? goal.zoom : backdrop ? 0.85 : mode === 'shop' ? 1.45 : userZoom * frameZoom * PLAY_DISTANCE
     pasture.aim(view, portrait, zoom * captureZoom, mode === 'map' ? MAP_PITCH : backdrop ? 1.12 : mode === 'shop' ? 1.0 : PLAY_PITCH, mode === 'shop' ? Math.PI : 0)
     const renderStart = performance.now()
-    // The painted map covers a phone screen whole: no need to draw the valley under it.
-    if (mode !== 'map' || innerWidth > 430) pasture.render(day, now / 1000, reduceMotion())
+    // The painted map, title and salaš cover a phone screen whole: no need to draw the valley under them.
+    if (!paintedCover() || innerWidth > 430) pasture.render(day, now / 1000, reduceMotion())
     const hudStart = performance.now()
     frameCost.renderMs += hudStart - renderStart
     frameCost.drawMs += pasture.drawMs
@@ -973,6 +978,8 @@ async function boot(): Promise<void> {
         frameCost,
         resetCost: () => Object.assign(frameCost, { ms: 0, frames: 0, logicMs: 0, steps: 0, renderMs: 0, drawMs: 0, hudMs: 0 }),
         info: () => pasture!.renderer.info.render,
+        /** look2: the next frame's draw calls and triangles by what drew them (budget checks). */
+        drawBreakdown: () => pasture!.drawBreakdown(),
         /** The adaptive quality rung (0 = full) and a way to force one (perf captures). */
         quality: () => qualityStep,
         setQuality: (step: number) => {

@@ -56,7 +56,9 @@ test('a won level: stars, the gift, coins and rank; the salaš sells the new tie
       sheep.wool = 1
     })
   })
-  await expect(page.getByTestId('results')).toBeVisible()
+  // look2: in a GPU-less browser the lowest rung runs ~6 fps and the day clock steps at most 0.1 s a frame, so the
+  // 1.2 s settle and the ending pause can take longer than the default 5 s.
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 15_000 })
   await expect(page.getByTestId('results')).toContainText('Goal met!')
   await expect(page.getByTestId('result-stars')).toHaveAttribute('data-stars', '3')
   await expect(page.getByTestId('unlocked')).toContainText('Shearing shed')

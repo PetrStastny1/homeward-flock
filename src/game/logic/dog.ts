@@ -126,6 +126,13 @@ export function stepDogs(state: DayState, dt: number, events: DayEvent[]): void 
     // Otherwise circle behind the flock, opposite the shepherd, which keeps the tail moving.
     dog.job = 'heel'
     dog.target = -1
+    // look2: while the shepherd stands and the flock grazes close round him, the dog rests where it is (the
+    // pasture then shows it lying down, as in Petr's reference); it gets up the moment he walks or a sheep strays.
+    const sh = state.shepherd
+    if (Math.hypot(sh.vx, sh.vy) < 0.3 && !sh.dest && Math.hypot(dog.x - flock.x, dog.y - flock.y) < flock.spread + 14) {
+      moveDog(state, dog, dog.x, dog.y, DOG_HEEL_SPEED, dt)
+      return
+    }
     const awayX = flock.x - state.shepherd.x
     const awayY = flock.y - state.shepherd.y
     const base = Math.hypot(awayX, awayY) > 1 ? Math.atan2(awayY, awayX) : Math.PI / 2

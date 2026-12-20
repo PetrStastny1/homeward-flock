@@ -4,6 +4,7 @@ import type { GoalType, LevelSpec, UnlockId } from '../game/logic/level.ts'
 import { isOpen, offers, starsOf, totalStars, type Offer, type Payout, type Progress2 } from '../game/logic/progress.ts'
 import { PEN_CAPACITY, PEN_LAMBS, SHED_PRICE, rankOf, rankTitle, unlockTarget, xpForRank, type BuildingId, type CosmeticId } from '../game/logic/salas.ts'
 import { t, type TextKey } from '../i18n/i18n.ts'
+import { artIcon, artUrl, BUILDING_ART, COSMETIC_ART } from './art.ts'
 import { icon, type IconName } from './icons.ts'
 
 /**
@@ -31,7 +32,6 @@ function button(label: string, iconName: IconName | null, className: string, onC
 
 export const GOAL_ICON: Record<GoalType, IconName> = { wool: 'wool', home: 'pen', lambs: 'lamb', fog: 'fog', ram: 'ram', cheese: 'cheese', herbs: 'herb' }
 const EVENT_ICON: Record<string, IconName> = { fog: 'fog', lamb: 'lamb', cabbage: 'cabbage' }
-export const BUILDING_ICON: Record<BuildingId, IconName> = { shed: 'shears', pens: 'fence', kennel: 'dog', fences: 'fence', dairy: 'cheese', bridge: 'bridge' }
 const COSMETIC_ICON: Record<CosmeticId, IconName> = { hatBlack: 'hat', hatStraw: 'hat', hatGreen: 'hat', cloakBlue: 'hat', cloakOchre: 'hat', bellGold: 'bell' }
 const COSMETIC_TINT: Record<CosmeticId, string> = { hatBlack: '#2a2420', hatStraw: '#e0c070', hatGreen: '#3f7a2d', cloakBlue: '#3c6fb0', cloakOchre: '#d08a2a', bellGold: '#f2b62c' }
 
@@ -53,11 +53,28 @@ function starsRow(n: number, className = 'stars'): HTMLElement {
   return row
 }
 
+/** The goal's icon; the wool goal shows the painted fleece (look2). */
+function goalIcon(type: GoalType): HTMLElement {
+  return type === 'wool' ? artIcon('wool') : icon(GOAL_ICON[type])
+}
+
+/** A building's or a look's icon: the painted ones (look2), the drawn bell. */
+export function buildingIcon(id: BuildingId): HTMLElement {
+  return artIcon(BUILDING_ART[id])
+}
+
+export function cosmeticIcon(id: CosmeticId): HTMLElement {
+  const art = COSMETIC_ART[id]
+  if (art) return artIcon(art)
+  const i = icon(COSMETIC_ICON[id])
+  i.style.color = COSMETIC_TINT[id]
+  return i
+}
+
 function unlockIcon(u: UnlockId): HTMLElement {
   const target = unlockTarget(u)
-  if ('building' in target) return icon(BUILDING_ICON[target.building])
-  const i = icon(COSMETIC_ICON[target.cosmetic])
-  i.style.color = COSMETIC_TINT[target.cosmetic]
+  if ('building' in target) return buildingIcon(target.building)
+  const i = cosmeticIcon(target.cosmetic)
   i.dataset.tint = target.cosmetic
   return i
 }
@@ -85,13 +102,25 @@ export interface MapActions {
  */
 /** The painted map's height over its width, and how much of a segment the next one up covers (its sky). */
 const MAP_ASPECT = 1659 / 948
-const MAP_OVERLAP = 0.2
+/** look2: the painting's sky (left out of every copy but the top one), the soft blend band, the most sideways shift. */
+const MAP_SKY = 0.08
+const MAP_BLEND = 0.2
+const MAP_SHIFT = 0.06
 /** The painted dirt path's centre, x % of the width at each y % of the height (measured from the art). */
 const MAP_PATH: readonly (readonly [number, number])[] = [
   [10, 50.2], [12, 44], [14, 47], [16, 60], [18, 69], [20, 71], [22, 62], [24, 46], [26, 37], [28, 35], [30, 43], [32, 57], [34, 66], [36, 68], [38, 65], [40, 60], [42, 49], [44, 43],
   [46, 39], [48, 32], [50, 26.5], [52, 23], [54, 24], [56, 31], [58, 43], [60, 53], [62, 56.5], [64, 54], [66, 43.5], [68, 32], [70, 24.5], [72, 22], [74, 24.5], [76, 35], [78, 47],
   [80, 55.5], [82, 60], [84, 61.5], [86, 60], [88, 56.5], [90, 51.5], [92, 48], [94, 45.5], [96, 45.5], [98, 45.7],
 ]
+
+/** The painted path's x (% of the width) at a height (fraction of the picture), between the measured points. */
+function pathXAt(row: number): number {
+  const y = Math.max(MAP_PATH[0][0], Math.min(MAP_PATH[MAP_PATH.length - 1][0], row * 100))
+  const i = Math.max(1, MAP_PATH.findIndex(([py]) => py >= y))
+  const [y0, x0] = MAP_PATH[i - 1]
+  const [y1, x1] = MAP_PATH[i]
+  return x0 + ((x1 - x0) * (y - y0)) / Math.max(1e-6, y1 - y0)
+}
 
 /** The path between two heights (fractions, from → to, either way) as screen points of one segment. */
 function pathPoints(from: number, to: number, width: number, height: number): { x: number; y: number }[] {
@@ -141,34 +170,65 @@ export function mapScreen(levels: readonly LevelSpec[], p: Progress2, actions: M
 
   const scroller = el('div', 'map-scroll')
   const trail = el('div', 'map-trail')
-  // Look pass: Petr's painted valley (public/map/valley.webp) stacked in segments, each overlapping the one
-  // below and fading in over its sky, with the pegs placed along the painted dirt path.
+  // Petr's painted valley (public/map/valley.webp) stacked in segments up the trail. look2: no hard seams.
+  // Every copy but the top one leaves out the painting's sky, so two copies meet meadow on meadow; the upper
+  // copy fades in over a wide soft band; every other copy is mirrored, and each is shifted sideways (and
+  // drawn a little wider, so no edge shows) until its dirt path meets the path of the copy below in the band.
   const width = Math.min(420, innerWidth)
   const imageH = width * MAP_ASPECT
-  // Five days to a picture: every other copy is mirrored, so the same valley does not simply repeat.
+  // Five days to a picture.
   const perSegment = 5
   const segments = Math.ceil(levels.length / perSegment)
-  const step = imageH * (1 - MAP_OVERLAP)
-  const height = imageH + step * (segments - 1)
-  trail.style.height = `${height}px`
+  const wide = 1 + MAP_SHIFT * 2
+  const skyOf = (k: number) => (k === segments - 1 ? 0 : MAP_SKY)
+  /** Screen x (px) of the painted path at image row `row` (0 … 1) in segment k. */
+  const pathX = (k: number, row: number, shift: number) => {
+    const x = (pathXAt(row) / 100) * width * wide - (width * wide - width) / 2 + shift
+    return k % 2 ? width - x : x
+  }
+  const shifts: number[] = [0]
+  const tops: number[] = []
+  let floor = 0
   for (let k = 0; k < segments; k++) {
+    const visible = (1 - skyOf(k)) * imageH
+    // The copy's bottom reaches MAP_BLEND of an image down into the copy below.
+    const top = k === 0 ? 0 : tops[k - 1] - visible + MAP_BLEND * imageH
+    tops.push(top)
+    if (k > 0) {
+      const below = pathX(k - 1, skyOf(k - 1) + MAP_BLEND / 2, shifts[k - 1])
+      const own = pathX(k, 1 - MAP_BLEND / 2, 0)
+      // Shifting the art moves the mirrored copy's path the other way.
+      const want = (k % 2 ? own - below : below - own)
+      shifts.push(Math.max(-MAP_SHIFT * width, Math.min(MAP_SHIFT * width, want)))
+    }
+    floor = Math.min(floor, top)
+  }
+  const height = (1 - skyOf(0)) * imageH - floor
+  trail.style.height = `${height}px`
+  const yOfTop = (k: number) => tops[k] - floor
+  for (let k = 0; k < segments; k++) {
+    const sky = skyOf(k)
     const art = el('div', `map-art${k ? ' faded' : ''}${k % 2 ? ' mirrored' : ''}`)
-    art.style.top = `${height - imageH - k * step}px`
-    art.style.height = `${imageH}px`
+    art.style.top = `${yOfTop(k)}px`
+    art.style.height = `${(1 - sky) * imageH}px`
     art.style.backgroundImage = `url(${import.meta.env.BASE_URL}map/valley.webp)`
+    art.style.backgroundSize = `${width * wide}px ${imageH}px`
+    art.style.backgroundPosition = `${-(width * wide - width) / 2 + shifts[k]}px ${-sky * imageH}px`
+    if (k) art.style.setProperty('--blend', `${MAP_BLEND * imageH}px`)
     trail.append(art)
   }
   // Peg spots: evenly along the path by its length on screen, the lower segment from its foot to below the
-  // fade, the upper ones from above the fade to near the mountains.
+  // blend, the upper ones from above the blend to near the mountains.
   const spots: { x: number; y: number }[] = []
   for (let k = 0; k < segments; k++) {
     const count = Math.min(perSegment, levels.length - k * perSegment)
-    const along = pathPoints(k === 0 ? 0.9 : 1 - MAP_OVERLAP - 0.03, k === segments - 1 ? 0.12 : MAP_OVERLAP + 0.05, width, imageH)
-    const top = height - imageH - k * step
+    const sky = skyOf(k)
+    const along = pathPoints(k === 0 ? 0.9 : 1 - MAP_BLEND - 0.02, k === segments - 1 ? 0.12 : sky + MAP_BLEND / 2 + 0.03, width, imageH)
     for (let i = 0; i < count; i++) {
       const at = pointAlong(along, (i + 0.5) / perSegment)
-      const x = (at.x / width) * 100
-      spots.push({ x: k % 2 ? 100 - x : x, y: top + at.y })
+      let x = at.x * wide - (width * wide - width) / 2 + shifts[k]
+      if (k % 2) x = width - x
+      spots.push({ x: (x / width) * 100, y: yOfTop(k) + at.y - sky * imageH })
     }
   }
   const xOf = (i: number) => spots[i].x
@@ -242,7 +302,7 @@ export function dayCard(level: LevelSpec, p: Progress2, start: () => void, map: 
   const goal = el('div', 'goal-big')
   goal.dataset.testid = 'card-goal'
   const badge = el('div', 'goal-badge')
-  badge.append(icon(GOAL_ICON[level.goal.type]), el('span', 'goal-num', goalNumber(level)))
+  badge.append(goalIcon(level.goal.type), el('span', 'goal-num', goalNumber(level)))
   goal.append(badge, el('p', 'goal-text', goalText(level)))
   panel.append(goal, el('p', 'note goal-hint', t(`goalHint.${level.goal.type}` as TextKey)))
   const facts = el('div', 'facts')
@@ -318,7 +378,7 @@ export function levelResults(level: LevelSpec, result: DayResult, payout: Payout
   panel.append(stars)
   // The goal line: icon, what was reached, a tick or a cross.
   const goal = el('div', `goal-line${result.goalMet ? ' met' : ''}`)
-  goal.append(icon(GOAL_ICON[level.goal.type]), el('span', '', goalReached(level, result)), icon(result.goalMet ? 'check' : 'exit'))
+  goal.append(goalIcon(level.goal.type), el('span', '', goalReached(level, result)), icon(result.goalMet ? 'check' : 'exit'))
   panel.append(goal)
   // The flock counted in.
   const flock = el('div', 'flock-row')
@@ -337,7 +397,7 @@ export function levelResults(level: LevelSpec, result: DayResult, payout: Payout
   const pay = el('div', 'payout')
   const line = (iconName: IconName, label: string, value: string, minus = false) => {
     const r = el('div', `pay-line${minus ? ' minus' : ''}`)
-    r.append(icon(iconName), el('span', 'pay-label', label), el('span', 'pay-value', value))
+    r.append(iconName === 'wool' ? artIcon('wool') : icon(iconName), el('span', 'pay-label', label), el('span', 'pay-value', value))
     pay.append(r)
   }
   line('wool', `${Math.round(result.wool * 10) / 10}`, `+${payout.wool}`)
@@ -496,7 +556,7 @@ function flyCoins(from: HTMLElement, to: HTMLElement, value: HTMLElement, before
 }
 
 /** A short parchment toast at the top of the screen (a building put up, a look bought, a new rank). */
-export function toast(iconName: IconName, title: string, sub = '', gold = false): void {
+export function toast(iconName: IconName | HTMLElement, title: string, sub = '', gold = false): void {
   let layer = document.querySelector<HTMLElement>('.toast-layer')
   if (!layer) {
     layer = el('div', 'toast-layer')
@@ -507,7 +567,7 @@ export function toast(iconName: IconName, title: string, sub = '', gold = false)
   node.dataset.testid = 'toast'
   const text = el('span', '', title)
   if (sub) text.append(el('span', 'toast-sub', sub))
-  node.append(icon(iconName), text)
+  node.append(typeof iconName === 'string' ? icon(iconName) : iconName, text)
   layer.replaceChildren(node)
   setTimeout(() => node.remove(), 3000)
 }
@@ -556,6 +616,10 @@ function effectText(id: BuildingId, tier: number): string {
 /** The salaš sheet: the valley stays visible above it, the buildings grow by the pen as they are bought. */
 export function salasScreen(levels: readonly LevelSpec[], p: Progress2, actions: SalasActions): HTMLElement {
   const root = el('div', 'screen salas-screen')
+  // look2: the owner's painted salaš above the sheet (the valley is not drawn under it on a phone).
+  const backdrop = el('div', 'salas-art')
+  backdrop.style.backgroundImage = `url(${artUrl('salas.webp')})`
+  root.append(backdrop)
   const panel = el('div', 'panel sheet salas')
   panel.dataset.testid = 'shop'
   const head = el('div', 'salas-head')
@@ -604,7 +668,7 @@ export function salasScreen(levels: readonly LevelSpec[], p: Progress2, actions:
       b.addEventListener('click', () => actions.buy(o))
       action = b
     }
-    card.append(icon(BUILDING_ICON[o.id]), text, action)
+    card.append(buildingIcon(o.id), text, action)
     list.append(card)
   }
   panel.append(list)
@@ -616,9 +680,8 @@ export function salasScreen(levels: readonly LevelSpec[], p: Progress2, actions:
     const tile = el('button', `look${o.state === 'owned' ? ' owned' : ''}${p.hat === o.id || p.cloak === o.id ? ' on' : ''}`)
     tile.type = 'button'
     tile.dataset.testid = `look-${o.id}`
-    const i = icon(COSMETIC_ICON[o.id])
-    i.style.color = COSMETIC_TINT[o.id]
-    i.classList.add('tinted')
+    const i = cosmeticIcon(o.id)
+    if (!COSMETIC_ART[o.id]) i.classList.add('tinted')
     tile.append(i, el('span', 'look-name', t(`cosmetic.${o.id}` as TextKey)))
     if (o.state === 'owned') tile.append(el('span', 'look-state', p.hat === o.id || p.cloak === o.id || o.id === 'bellGold' ? t('wearing') : t('wear')))
     else if (o.state === 'locked-level') {

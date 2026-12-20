@@ -1,11 +1,71 @@
 # Status: Homeward Flock
 
-Updated 2026-12-20 (look pass on branch `look`; before it v1 phase 1 on branch `v1`, from `prototype-v2` c20e44e: levels, the salaš, events; after Petr played v6).
+Updated 2026-12-20 (look2 on branch `look2`, from `look` 27823be; the look pass on branch `look`; before it v1 phase 1 on branch `v1`, from `prototype-v2` c20e44e: levels, the salaš, events; after Petr played v6).
 
 - **Goal now:** v1 per the plan /home/claude/research/pastyr-postup.md. Phase 1 (this branch) = chapter 1 "Jaro pod salaší" playable end to end; Petr plays it before phase 2.
 - **Repo:** https://github.com/PetrStastny1/homeward-flock. Work on `v1`; `main` and `gh-pages` are untouched (the coordinator deploys `dist/`).
 - **Run:** `npm run dev`, then open the printed URL. `?lang=cs|en`, `?sheep=40` (flock size override), `?test` (hooks for tools), `?manual` (stepped clock for captures), `?procedural` (skip the glTF characters).
 - **Levels:** `npm run levels [runs]` rebuilds `src/content/levels.json` from `src/game/logic/campaign.ts` and the bots (about 20 min with 10 runs on 2 cores); `LEVELS=3,5 node tools/levels.ts 4` checks some levels without writing. `npm run economy [careful|human|naive] [campaigns]` plays the chapter in order with purchases.
+
+## look2 (branch `look2`, from `look`; local only, no push, no deploy)
+
+Petr's ChatGPT art is in (`npm run assets` = `tools/assets.py` + `tools/boulder.ts`: every source converted to WebP
+in `public/art/`, the Poly Haven boulder simplified to 600 triangles; no KTX2, the sandbox has no toktx/basisu).
+
+- **Screens.** Title: the painted title picture (shepherd, collie, flock, the cabin; the logo in its sky). Salaš:
+  the painted salaš above the sheet instead of the low-poly pen. On a phone the 3D valley is not drawn under the
+  title, the map or the salaš. Painted icons: the six buildings (salaš list, gift rows of the day card and the
+  results, the "built" toast; the pens' icon = the gate with a fleece, made by the tool), the fleece on the wool goal
+  and the payout, the hats and vests in the looks grid (the golden bell keeps its drawn icon).
+- **Pasture against `petr-pasture.png`.** Big broadleaf tree (crown of leafy clumps, Poly Haven bark on the trunk; a
+  cheap one-mesh LOD on the forest edge); the collie lies down when idle (logic: the heel dog rests while the shepherd
+  stands by a calm flock; view: sits after 0.6 s, lies after 3 s); field rocks are the textured Poly Haven boulder, the
+  two nearest the trail to the stream carry the red-white tourist mark; the home pin over the gate with a golden
+  ring; a second log cabin with chimney smoke in a clearing at the head of the valley, seen ahead in play; boulders
+  along the stream and a pebbly bed; fluffier sheep with the painted wool texture (tri-planar); every flower is a
+  painted card (lupins, daisies, buttercups, grass with clover) in denser drifts; warmer amber light, darker mottled
+  turf, bluer haze, lower mountains so the sky shows. Play camera pulled back to the v1 distance and flattened (tilt
+  1.22) so the stream, the far cabin and the sky are in the frame.
+- **Map seams.** The copies below the top one leave out the painting's sky; each upper copy fades in over a wide
+  soft band on meadow, mirrored every other time and shifted sideways until the painted paths meet
+  (`tools/capture/map-tall.ts` shoots the whole trail).
+- **Budget** (`tools/capture/look2-budget.ts`, level 20, 26 sheep, three wolves out, 390×844 at DPR 2; the
+  `drawBreakdown()` test hook counts by mesh): rung 0 **124 draw calls, 826 k triangles** (was 165 / 1.8 M); rung 2
+  94 / 620 k; rung 4 88 / 567 k. The big cut: the shadow map was redrawn by each of the three render() calls of a
+  frame (world, the shepherd's x-ray, the shepherd); now once. Flowers are 4-triangle cards (57 k for all of them),
+  the forest edge's broadleaves a 180-triangle LOD, the fleece puffs one sphere step lighter. The lowest rung (what a
+  GPU-less browser gets) also drops the fleece texture, the normal maps and everything past 280 m. Not measured:
+  fps on a real phone.
+- **Thumb bot** (production build, 390×844, real touch input, careful level bot, earlier days won, nothing bought,
+  stepped clock 10 fps, rung 4), batch `LEVELS=1,10,20`:
+
+  | Run | Level 1 | Level 10 | Level 20 (finale) |
+  |---|---|---|---|
+  | Tap 1 | 12/12, 6.8 wool, ★★★ | 19/20, goal met, ★ | 25/26, ram goal met, ★ |
+  | Tap 2 | 12/12, 6.8 wool, ★★★ | 19/20, goal met, ★ | 25/26, ram goal met, ★ |
+  | Tap 3 (final build) | 12/12, 6.8 wool, ★★★ | 19/20, goal met, ★ | 26/26, ram goal met, ★★ |
+  | Joystick | 12/12, 7.6 wool, ★★★ | 20/20, goal met, ★★ | 26/26, goal met, ★★★ |
+
+  Tap-to-move passes level 20 in every batch run again (it missed the ram goal in both look-pass batch runs). Runs
+  1, 2 and the joystick run used the build before the last render-only changes (lowest-rung trims, mountains, wool
+  tint); the logic is the same. The runs are nearly deterministic (stepped clock, seeded bots), so three runs show
+  stability rather than spread. Nothing was tuned for the bot; the only changes in its path are the camera (farther,
+  flatter) and the resting dog, so which of them made the difference is not measured.
+- **Checks:** lint, typecheck, `npm test` (66: new `dogrest.test.ts`, the dog rests by a calm flock and gets up when
+  the shepherd walks), build, e2e with `E2E_PORT=48917` 10/10. Two e2e waits for the results card went from 5 s to
+  15 s: in the GPU-less browser the lowest rung runs ~6 fps (the look branch ~8.5; the farther camera sees more) and
+  the day clock steps at most 0.1 s a frame.
+- **Captures:** /mnt/user-data/outputs/homeward-look2-1..4.jpg (title, map, salaš, pasture),
+  homeward-look2-vs-ref.jpg (top: the owner's title painting, Petr's map, salaš and pasture; below: the game).
+  Tools: `tools/capture/look2-shots.ts`, `look2-compare.py`, `look2-budget.ts`, `map-tall.ts`.
+
+Gaps against the references (honest): the 3D is still a low-poly toon world beside painted references (faceted
+crowns, flat turf, no painterly light); Petr's framing is lower and wider (the whole flock spread small round the
+shepherd with a big tree and spruces in the foreground): with our portrait lens the stream, bridge and cabin sit
+small at the top; the big tree is in the groves and the forest edge, not by the shepherd; the lying collie is small
+and often hidden by sheep; the salaš sheet is a static painting (bought tiers no longer show as buildings, only as
+pips, toasts and icons); the map still repeats one painting (now without seams); the dog lies only when the
+shepherd stands still; KTX2 not produced.
 
 ## Look pass (branch `look`, from `v1`)
 
@@ -80,7 +140,7 @@ Checks and numbers for this pass are listed under "Look pass checks" below.
   away, so the thumb bot's far taps overshoot; next step: tune the tap clamp or the tap-scheme camera (a steeper
   tilt for "Ťukání") and re-run.
 
-### Art to generate (ChatGPT, Petr's rights), in order of gain
+### Art to generate (ChatGPT, Petr's rights), in order of gain — delivered, used in look2
 
 1. **Salaš backdrop for the salaš sheet** (replaces the low-poly view above the sheet), 1080×1350, top half matters:
    "Painted cozy game background, portrait, warm golden late-afternoon light: a Wallachian (Moravian Beskydy)

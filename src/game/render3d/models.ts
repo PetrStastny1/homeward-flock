@@ -95,7 +95,7 @@ export function fleeceGeometry(): BufferGeometry {
     const pz = Math.sin(a) * r * 0.54
     const py = 0.06 + y * 0.42
     const size = 0.2 + rand() * 0.09 + (y > 0.2 ? 0.03 : 0)
-    parts.push({ geometry: sphere(7), colour: y > 0.35 ? PALETTE.fleeceTop : y < -0.25 ? PALETTE.fleeceShade : PALETTE.fleece, at: [px, py, pz], scale: [size, size * 0.92, size] })
+    parts.push({ geometry: sphere(6), colour: y > 0.35 ? PALETTE.fleeceTop : y < -0.25 ? PALETTE.fleeceShade : PALETTE.fleece, at: [px, py, pz], scale: [size, size * 0.92, size] })
   }
   // The tail and a fluffy top-knot behind the head.
   parts.push({ geometry: sphere(6), colour: PALETTE.fleece, at: [-0.82, 0.16, 0], scale: [0.14, 0.14, 0.14] })
