@@ -181,14 +181,9 @@ void main() {
   if (lie > 0.5) world.y = offset.y;
   vUv = mix(rect.xy, rect.zw, vec2(p.x + 0.5, p.y));
   vTint = tintFlags.rgb;
-  // Standing in front of the shepherd or the flock (towards the camera, over them on screen): see-through.
+  // Petr: trees and bushes that faded while he walked behind them looked like they vanished; they stay solid now
+  // (the shepherd's x-ray silhouette still shows him behind them).
   vFade = 1.0;
-  if (fade > 0.5) {
-    float reach = size.y * 2.6;
-    float a = 1.0 - step(0.0, offset.z - focus.y) * step(offset.z - focus.y, reach) * step(abs(offset.x - focus.x), size.x * 0.5 + 1.2);
-    float b = 1.0 - step(0.0, offset.z - focus.w) * step(offset.z - focus.w, reach + flockRadius) * step(abs(offset.x - focus.z), size.x * 0.45 + flockRadius);
-    vFade = mix(0.42, 1.0, min(a, b));
-  }
   vec4 mvPosition = viewMatrix * vec4(world, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   // A see-through card must not hide what stands behind it: it goes to the far end of the depth range (still

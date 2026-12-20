@@ -1381,7 +1381,8 @@ export class Pasture {
     this.shepherd.root.position.set(sh.x - W / 2, 0, sh.y - L / 2)
     this.halo.position.set(sh.x - W / 2, 0.05, sh.y - L / 2)
     this.halo.scale.setScalar(0.85 * SHEPHERD_SCALE)
-    this.seeThrough.value.set(sh.x - W / 2, sh.y - L / 2, 1)
+    // Petr: see-through sheep round him looked wrong; they stay solid (z = 0 switches the screen-door off).
+    this.seeThrough.value.set(sh.x - W / 2, sh.y - L / 2, 0)
     // He turns into a new direction over a few frames rather than snapping round.
     let turnBy = sh.heading - this.shownHeading
     while (turnBy > Math.PI) turnBy -= Math.PI * 2

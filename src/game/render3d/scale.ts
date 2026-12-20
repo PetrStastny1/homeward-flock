@@ -6,8 +6,9 @@
  * clearly bigger than a sheep); the camera sits 15 % farther back.
  */
 /** Petr (Dec 2026): the sheep looked tiny beside the shepherd; one third larger. */
-export const SHEEP_SCALE = 2
+export const SHEEP_SCALE = 1.8
 /** v1: taller again, so he stands head and shoulders above the flock (Petr: "pastýř mezi ovcemi skoro není vidět"). */
-export const SHEPHERD_SCALE = 3.5
-export const DOG_SCALE = 2.3
-export const WOLF_SCALE = 2.9
+/** Petr (Dec 2026): still too big against the trees and the cabin; brought down towards life size. */
+export const SHEPHERD_SCALE = 2.6
+export const DOG_SCALE = 1.9
+export const WOLF_SCALE = 2.4
