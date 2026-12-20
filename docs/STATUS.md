@@ -67,7 +67,10 @@ So coins never pile up with nothing to buy in chapter 1, and the last tier-3 bui
 
 ### Checks
 
-CHECKS
+- `npm run lint`, `npm run typecheck`, `npm test` (55 unit tests, 12 new for v1: the chapter's shape and variety, the bot check, a level played through, local depletion, the drove road, lambs, herbs, cabbage, fog, milk/cheese and the ram, progress and the salaš, save v2 migration), `npm run build`, `npm run test:e2e` with `E2E_PORT=48817` (10 tests, 3 new: a won level through the salaš to day 2, the map and a day card with an event, the events muted): all pass.
+- **Thumb bot in the browser** (production build, 390×844 at DPR 2, real touch taps, `LEVELS=… STYLE=careful tools/capture/thumb-browser.ts`, no bought upgrades, earlier days won): level 1 12/12 home, 7.0 wool, ★★★; level 10 (fair, cheese, with the dairy gift) 20/20, goal met, ★★; level 20 (finale: ram, fog, 3 wolves) 26/26, goal met, ★★. A first run of level 10 on a save without day 9 won had no dairy and missed the cheese goal: that is the gift rule working (the map never opens day 10 before 9 is won); the tool now sets the earlier days won.
+- **Not measured:** fps on a real phone with the extra shepherd pass (two draws of one figure) and the bigger valley props; the human-like bot on the levels (only careful and naive check them).
+- **Captures:** /mnt/user-data/outputs/homeward-flock-v1a-*.jpg (card, map, shepherd, fog, clover, dairy, salas-0/1/3, lamb, cabbage, results) and homeward-flock-v1a.mp4 (52 s: day 9's card, the day with two lost lambs across the stream, results, the salaš growing tier by tier, the map). Tools: `tools/capture/v1-shots.ts`, `v1-extra.ts`, `v1-video.ts`.
 
 ## Phase 2 (next)
 
