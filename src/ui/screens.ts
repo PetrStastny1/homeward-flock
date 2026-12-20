@@ -216,6 +216,7 @@ export function pauseScreen(day: number, actions: PauseActions): HTMLElement {
 }
 
 export interface SettingsView {
+  controls: 'joystick' | 'tap'
   sfx: number
   music: number
   zoom: 'near' | 'normal' | 'far'
@@ -271,6 +272,7 @@ export interface SettingsActions {
   music: (v: number) => void
   zoom: (v: SettingsView['zoom']) => void
   reduceMotion: (on: boolean) => void
+  controls: (c: SettingsView['controls']) => void
   autoDefend: (on: boolean) => void
   locale: (l: SettingsView['locale']) => void
   back: () => void
@@ -284,6 +286,7 @@ export function settingsScreen(view: SettingsView, actions: SettingsActions): HT
   panel.append(el('h2', '', t('settings')))
   const list = el('div', 'settings')
   list.append(
+    segmented(t('controls'), 'hand', [{ value: 'joystick', text: t('controlsStick') }, { value: 'tap', text: t('controlsTap') }] as const, view.controls, actions.controls, 'controls'),
     slider(t('sfx'), 'soundOn', view.sfx, actions.sfx, 'sfx'),
     slider(t('music'), 'music', view.music, actions.music, 'music'),
     segmented(t('language'), 'globe', [{ value: 'cs', text: 'Čeština' }, { value: 'en', text: 'English' }] as const, view.locale, actions.locale, 'language'),

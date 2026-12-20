@@ -2,7 +2,7 @@ import { AnimationMixer, Box3, Color, Group, Mesh, MeshBasicMaterial, MeshToonMa
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
-import { crookGeometry, hatGeometry } from './models.ts'
+import { crookGeometry, hatGeometry, vestGeometry } from './models.ts'
 import { rimMaterial, type CanineMode } from './rigs.ts'
 
 /**
@@ -209,7 +209,7 @@ export class ModelShepherd implements ShepherdFigure {
   readonly root: Group
   private readonly animator: Animator
 
-  constructor(gltf: GLTF, materials: Map<string, Material> | Material, props: { hat: Material; crook: Material }) {
+  constructor(gltf: GLTF, materials: Map<string, Material> | Material, props: { hat: Material; crook: Material; vest?: Material }) {
     const { root, model, mixer } = instance(gltf, materials, 1.75, 'height', new Vector3(0, 0, 1))
     this.root = root
     this.animator = new Animator(mixer, gltf.animations)
@@ -229,6 +229,15 @@ export class ModelShepherd implements ShepherdFigure {
       hat.scale.setScalar(unit)
       root.add(hat)
       head.attach(hat)
+    }
+    const torso = model.getObjectByName('Torso')
+    if (torso && props.vest) {
+      const vest = new Mesh(vestGeometry(), props.vest)
+      const at = torso.getWorldPosition(new Vector3())
+      vest.position.set(at.x, box.min.y + 1.16 * unit, at.z)
+      vest.scale.setScalar(unit)
+      root.add(vest)
+      torso.attach(vest)
     }
     if (palm) {
       const crook = new Mesh(crookGeometry(), props.crook)
@@ -251,6 +260,8 @@ export class ModelShepherd implements ShepherdFigure {
   }
 }
 
+const VEST_RED = '#c23a2a'
+
 /** Builds the shared materials once and makes figures from the loaded models. */
 export class CharacterFactory {
   private readonly wolfMaterials: Map<string, Material>
@@ -258,6 +269,7 @@ export class CharacterFactory {
   private readonly shepherdMaterials: Map<string, Material>
   private readonly hat: Material
   private readonly crook: Material
+  private readonly vest: Material
   private readonly models: CharacterModels
 
   constructor(models: CharacterModels, wolfRim: { colour: string; strength: number; power: number }) {
@@ -267,9 +279,11 @@ export class CharacterFactory {
     // A black-and-white sheepdog: different coat, curled tail carried high, smaller, warm rim.
     this.dogMaterials = toonMaterials(models.dog, { Main: { colour: '#22201f' }, Main_Light: { colour: '#f6f1e7' } }, '#fff1d6', 0.3, 2.4)
     // Valašský shepherd: linen shirt, brown trousers, warm skin.
-    this.shepherdMaterials = toonMaterials(models.shepherd, { Shirt: { colour: '#c8442f' }, Pants: { colour: '#5a3b25' }, Skin: { colour: '#e2ad86' }, Hair: { colour: '#5a3b25' }, Eyes: { colour: '#2a1f1a' } }, '#fff1d6', 0.28, 2.4)
+    this.shepherdMaterials = toonMaterials(models.shepherd, { Shirt: { colour: '#f4efe3' }, Pants: { colour: '#6a4528' }, Skin: { colour: '#e2ad86' }, Hair: { colour: '#5a3b25' }, Eyes: { colour: '#2a1f1a' } }, '#fff1d6', 0.28, 2.4)
     this.hat = rimMaterial('#fff1d6', 0.2)
     this.crook = rimMaterial('#fff1d6', 0.2)
+    this.vest = rimMaterial('#fff1d6', 0.2, { doubleSided: true })
+    ;(this.vest as MeshToonMaterial).color.set(VEST_RED)
   }
 
   /**
@@ -281,8 +295,8 @@ export class CharacterFactory {
     h.vertexColors = !hat
     h.color.set(hat ?? '#ffffff')
     h.needsUpdate = true
-    const s = this.shepherdMaterials.get('Shirt') as MeshToonMaterial | undefined
-    s?.color.set(shirt ?? '#c8442f')
+    // The looks recolour the vest; the shirt stays white linen.
+    ;(this.vest as MeshToonMaterial).color.set(shirt ?? VEST_RED)
   }
 
   /** The wolf material whose rim strength the pasture pulses. */
@@ -299,11 +313,11 @@ export class CharacterFactory {
   }
 
   shepherd(): ModelShepherd {
-    return new ModelShepherd(this.models.shepherd, this.shepherdMaterials, { hat: this.hat, crook: this.crook })
+    return new ModelShepherd(this.models.shepherd, this.shepherdMaterials, { hat: this.hat, crook: this.crook, vest: this.vest })
   }
 
   /** The translucent ghost that previews where he will stand. */
   ghost(material: Material): ModelShepherd {
-    return new ModelShepherd(this.models.shepherd, material, { hat: material, crook: material })
+    return new ModelShepherd(this.models.shepherd, material, { hat: material, crook: material, vest: material })
   }
 }

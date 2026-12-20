@@ -1,17 +1,57 @@
-/* The only source of colours, type, spacing and motion. Warm salaš wood, linen and a folk red, never neon. */
+/* The only source of colours, type, spacing and motion. Warm salaš wood, cream parchment, a folk red and meadow
+   green, never neon. Look pass (branch `look`): matched to Petr's reference, docs/design/reference/petr-reference.png. */
+
+/* Baloo 2 (SIL OFL 1.1, src/assets/fonts/OFL-Baloo2.txt), self-hosted; latin + latin-ext cover Czech. */
+@font-face {
+  font-family: 'Baloo 2';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400 800;
+  src: url('../assets/fonts/baloo-2-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Baloo 2';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400 800;
+  src: url('../assets/fonts/baloo-2-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
-  --ink: #3a2a1c;
-  --ink-soft: #6b5440;
-  --linen: #fff7e8;
-  --linen-deep: #f3e5c8;
+  /* Ink: brown body text, a dark moss for display type (the reference's "Den 1"). */
+  --ink: #3a2e1d;
+  --ink-soft: #6e5a42;
+  --ink-display: #33401e;
+  --ink-faint: #a39479;
+
+  /* Parchment cards. */
+  --linen: #fbf4e3;
+  --linen-hi: #fffaf0;
+  --linen-deep: #eadcbd;
+  --linen-edge: #d9c7a1;
+  --paper-row: #fffbf2;
+
+  /* The in-day HUD bar: a dark meadow green. */
+  --bar: #2f4a22;
+  --bar-hi: #3f5f2c;
+  --bar-dark: #1f3316;
+
   --wood: #9a6a3d;
   --wood-dark: #5e3b1c;
-  --folk-red: #c8442f;
-  --folk-red-dark: #8f2c1d;
-  --meadow: #4f8a3c;
-  --meadow-dark: #335d26;
-  --gold: #f2b62c;
-  --gold-dark: #9a6512;
+
+  --folk-red: #c9452f;
+  --folk-red-hi: #e0634a;
+  --folk-red-dark: #8c2b1c;
+  --meadow: #4f8a35;
+  --meadow-hi: #6faa4b;
+  --meadow-dark: #2f5c20;
+  --gold: #f4b62a;
+  --gold-hi: #ffdb6e;
+  --gold-dark: #a2680f;
+  --stone: #b9b1a3;
+  --stone-dark: #857c6e;
   --dusk: #6f7fc0;
   --danger: #e0583a;
   --enemy: #b3261c;
@@ -19,13 +59,29 @@
   /* v6 home call: the warm evening glow and the amber of a countdown running low. */
   --amber: #f08a1c;
   --warm-glow: rgba(255, 150, 40, 0.55);
-  --shadow: 0 6px 0 rgba(58, 42, 28, 0.25), 0 14px 28px rgba(40, 30, 20, 0.25);
 
-  --font: ui-rounded, 'SF Pro Rounded', 'Nunito', 'Segoe UI', system-ui, sans-serif;
-  --text-s: 14px;
-  --text-m: 18px;
-  --text-l: 26px;
+  /* The striped ribbon on every card's top edge: red, cream, green. */
+  --ribbon: repeating-linear-gradient(120deg, var(--folk-red) 0 9px, var(--linen-hi) 9px 14px, var(--meadow) 14px 23px, var(--linen-hi) 23px 28px);
+
+  /* Chunky depth: a solid lip under things, then a soft drop. */
+  --lip: 0 4px 0 rgba(94, 66, 34, 0.28);
+  --shadow: 0 5px 0 rgba(94, 66, 34, 0.22), 0 12px 26px rgba(40, 30, 20, 0.28);
+  --shadow-soft: 0 3px 0 rgba(94, 66, 34, 0.16), 0 8px 16px rgba(40, 30, 20, 0.16);
+  --card-edge: inset 0 0 0 2px rgba(217, 199, 161, 0.9);
+  --scrim: rgba(36, 30, 22, 0.32);
+  --backdrop-blur: 7px;
+  --grade: saturate(1.14) contrast(1.04) brightness(1.02);
+
+  --font: 'Baloo 2', ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif;
+  --weight-body: 600;
+  --weight-bold: 700;
+  --weight-display: 800;
+  --text-xs: 12px;
+  --text-s: 15px;
+  --text-m: 19px;
+  --text-l: 27px;
   --text-xl: 40px;
+  --text-hero: clamp(46px, 13vw, 76px);
 
   --space-1: 4px;
   --space-2: 8px;
@@ -34,11 +90,17 @@
   --space-5: 24px;
   --space-6: 32px;
 
+  --radius-s: 12px;
   --radius: 18px;
   --radius-l: 26px;
-  --button-h: 64px;
+  --button-h: 62px;
+  --icon-button: 56px;
 
   --fast: 120ms;
+  --mid: 240ms;
   --slow: 420ms;
   --ease: cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  /* The tap bounce: press in quickly, spring back past the rest and settle. */
+  --spring: cubic-bezier(0.34, 1.7, 0.5, 1);
+  --press: translateY(3px) scale(0.96);
 }

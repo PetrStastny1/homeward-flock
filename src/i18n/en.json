@@ -159,5 +159,12 @@
   "neighbourBill": "The neighbour's bill",
   "village": "Village sheep: half price fleece",
   "chapterDone": "Chapter 1 complete! More valleys are coming.",
-  "milkToday": "Milk today"
+  "milkToday": "Milk today",
+  "built": "Built!",
+  "bought": "Yours now!",
+  "controls": "Controls",
+  "controlsStick": "Joystick",
+  "controlsTap": "Tap to move",
+  "hintStick": "Drag on the grass to walk the shepherd",
+  "rankUpToast": "New rank"
 }

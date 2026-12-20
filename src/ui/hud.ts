@@ -76,6 +76,7 @@ export class Hud {
   private readonly woolFill: HTMLElement
   private readonly woolBar: HTMLElement
   private readonly sheepChip: HTMLElement
+  private readonly woolChip: HTMLElement
   private readonly labelled: { node: Element; key: Parameters<typeof t>[0]; attr: string }[] = []
   /** Seconds to the flock when each wolf's warning began: the full countdown ring. */
   private readonly etaStart = new Map<number, number>()
@@ -85,6 +86,10 @@ export class Hud {
   private readonly hint: HTMLElement
   private hintText: Text
   private readonly keyboard: boolean
+  /** Look pass: the floating joystick (ring and knob) under a dragging thumb. */
+  private joystick = false
+  private readonly stickRing: HTMLElement
+  private readonly stickKnob: HTMLElement
   private readonly keysHint: HTMLElement | null = null
   private shownSheep = -1
   private shownHome = -1
@@ -159,7 +164,13 @@ export class Hud {
     this.cabbageValue.dataset.testid = 'cabbage-bill'
     this.cabbageChip.append(icon('cabbage'), this.cabbageValue)
     this.cabbageChip.hidden = true
-    chips.append(this.goalChip, coinChip, this.sheepChip, woolChip, this.cabbageChip)
+    // Look pass: the dark green bar with the folk flowers holds the goal, the coins and the flock; the wool and
+    // the neighbour's bill sit under it on the left.
+    const bar = document.createElement('div')
+    bar.className = 'hud-bar'
+    bar.append(icon('ornament', 'icon ornament'), this.goalChip, coinChip, this.sheepChip, icon('ornament', 'icon ornament'))
+    this.woolChip = woolChip
+    chips.append(woolChip, this.cabbageChip)
 
     const svgNs = 'http://www.w3.org/2000/svg'
     const sun = document.createElementNS(svgNs, 'svg')
@@ -207,7 +218,10 @@ export class Hud {
     this.homeTime = document.createElement('span')
     this.homeTime.className = 'home-secs'
     this.homeRow.append(icon('pen', 'icon small'), this.homeLabel, this.homeTime)
-    this.clock.append(sun, timer, this.homeRow)
+    const timerRow = document.createElement('div')
+    timerRow.className = 'timer-row'
+    timerRow.append(icon('sprig', 'icon sprig'), timer, icon('sprig', 'icon sprig right'))
+    this.clock.append(sun, timerRow, this.homeRow)
 
     this.pause = document.createElement('button')
     this.pause.type = 'button'
@@ -218,7 +232,10 @@ export class Hud {
     const corner = document.createElement('div')
     corner.className = 'corner'
     corner.append(this.pause, this.minimap.root)
-    top.append(chips, this.clock, corner)
+    const row = document.createElement('div')
+    row.className = 'hud-row'
+    row.append(chips, this.clock, corner)
+    top.append(bar, row)
 
     this.whistle = document.createElement('button')
     this.whistle.type = 'button'
@@ -227,7 +244,7 @@ export class Hud {
     this.whistle.dataset.testid = 'whistle'
     const face = document.createElement('span')
     face.className = 'whistle-face'
-    face.append(icon('whistle'))
+    face.append(icon('whistle'), icon('sprig', 'icon sprig'))
     this.whistle.append(face)
 
     this.homeButton = document.createElement('button')
@@ -241,7 +258,7 @@ export class Hud {
     homeText.className = 'home-text'
     homeText.textContent = t('goHome')
     this.labelled.push({ node: homeText, key: 'goHome', attr: 'textContent' })
-    homeFace.append(icon('pen'), homeText)
+    homeFace.append(icon('barn'), homeText, icon('sprig', 'icon sprig'))
     this.homeButton.append(homeFace)
 
     // The home call without sound: a banner, a warm glow round the screen, and the Home button and pen pulse.
@@ -275,13 +292,35 @@ export class Hud {
     this.hintText = document.createTextNode(keyboard ? t('hintKeys') : t('hintTap'))
     this.hint.dataset.testid = 'hint'
     this.hint.append(icon('hand'), this.hintText)
-    root.append(this.fogVeil, this.warm, this.markers, top, this.whistle, this.homeButton, this.banner, this.eventBanner, this.hint)
+    this.stickRing = document.createElement('div')
+    this.stickRing.className = 'stick'
+    this.stickRing.dataset.testid = 'stick'
+    this.stickKnob = document.createElement('div')
+    this.stickKnob.className = 'stick-knob'
+    this.stickRing.append(this.stickKnob)
+    root.append(this.fogVeil, this.warm, this.markers, top, this.stickRing, this.whistle, this.homeButton, this.banner, this.eventBanner, this.hint)
     if (keyboard) {
       this.keysHint = document.createElement('div')
       this.keysHint.className = 'keys-hint'
       this.keysHint.textContent = t('hintKeys')
       root.append(this.keysHint)
     }
+  }
+
+  /** Joystick scheme on a touch screen: the hint tells to drag on the grass. */
+  setJoystick(on: boolean): void {
+    this.joystick = on
+    this.root.classList.toggle('joystick-mode', on)
+    if (!on) this.stick(null)
+  }
+
+  /** Draws the stick where the thumb landed with the knob at `knob` px from it, or hides it. */
+  stick(at: { x: number; y: number } | null, knob = { x: 0, y: 0 }): void {
+    this.stickRing.classList.toggle('on', !!at)
+    if (!at) return
+    this.stickRing.style.left = `${at.x}px`
+    this.stickRing.style.top = `${at.y}px`
+    this.stickKnob.style.transform = `translate(${knob.x.toFixed(1)}px, ${knob.y.toFixed(1)}px)`
   }
 
   /** An accessible name that follows the language. */
@@ -371,7 +410,7 @@ export class Hud {
     this.sunDot.setAttribute('r', state.night ? `${(5 + 6 * Math.max(0, 1 - (state.time - state.length) / NIGHT_GRACE)).toFixed(1)}` : '11')
     this.updateClock(state)
     this.hint.hidden = state.started
-    const hint = this.keyboard ? t('hintKeys') : selected ? t('hintTarget') : t('hintTap')
+    const hint = this.keyboard ? t('hintKeys') : this.joystick ? t('hintStick') : selected ? t('hintTarget') : t('hintTap')
     if (this.hintText.data !== hint) this.hintText.data = hint
     // The corner reminder takes over from the big hint once the day is under way.
     if (this.keysHint) this.keysHint.hidden = !state.started
@@ -395,6 +434,7 @@ export class Hud {
       this.shownHome = home
       this.sheepCount.textContent = `${out}`
       this.homeCount.textContent = `${home}`
+      this.sheepChip.classList.toggle('none-home', home === 0)
       this.sheepChip.setAttribute('aria-label', `${t('sheepOut')}: ${out}, ${t('sheepHome')}: ${home} / ${state.sheep.length}`)
     }
     const woolTenths = Math.round(wool * 10)
@@ -496,6 +536,8 @@ export class Hud {
     if (this.goalType !== level.goal.type) {
       this.goalType = level.goal.type
       this.goalIcon.replaceChildren(icon(GOAL_ICON[level.goal.type]))
+      // The goal chip already counts the wool on a wool day.
+      this.woolChip.classList.toggle('redundant', level.goal.type === 'wool')
     }
     const g = goalProgress(state)
     const text = level.goal.type === 'ram' ? `${Math.round((g.value / RAM_FLEECE) * 100)} %` : level.goal.type === 'wool' ? `${g.value.toFixed(1)} / ${g.target}` : `${Math.floor(g.value)} / ${g.target}`

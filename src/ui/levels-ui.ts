@@ -31,7 +31,7 @@ function button(label: string, iconName: IconName | null, className: string, onC
 
 export const GOAL_ICON: Record<GoalType, IconName> = { wool: 'wool', home: 'pen', lambs: 'lamb', fog: 'fog', ram: 'ram', cheese: 'cheese', herbs: 'herb' }
 const EVENT_ICON: Record<string, IconName> = { fog: 'fog', lamb: 'lamb', cabbage: 'cabbage' }
-const BUILDING_ICON: Record<BuildingId, IconName> = { shed: 'shears', pens: 'fence', kennel: 'dog', fences: 'fence', dairy: 'dairy', bridge: 'bridge' }
+export const BUILDING_ICON: Record<BuildingId, IconName> = { shed: 'shears', pens: 'fence', kennel: 'dog', fences: 'fence', dairy: 'cheese', bridge: 'bridge' }
 const COSMETIC_ICON: Record<CosmeticId, IconName> = { hatBlack: 'hat', hatStraw: 'hat', hatGreen: 'hat', cloakBlue: 'hat', cloakOchre: 'hat', bellGold: 'bell' }
 const COSMETIC_TINT: Record<CosmeticId, string> = { hatBlack: '#2a2420', hatStraw: '#e0c070', hatGreen: '#3f7a2d', cloakBlue: '#3c6fb0', cloakOchre: '#d08a2a', bellGold: '#f2b62c' }
 
@@ -74,6 +74,8 @@ export interface MapActions {
   open: (level: number) => void
   salas: () => void
   back: () => void
+  /** How far up the trail the view is, 0 (the salaš) … 1 (the finale): the valley behind pans with it. */
+  scroll?: (along: number) => void
 }
 
 /**
@@ -119,11 +121,17 @@ export function mapScreen(levels: readonly LevelSpec[], p: Progress2, actions: M
   svg.setAttribute('class', 'map-path')
   svg.setAttribute('viewBox', `0 0 100 ${height}`)
   svg.setAttribute('preserveAspectRatio', 'none')
-  let d = `M${xOf(-0.6)} ${height - 30}`
-  for (let i = 0; i < rows; i++) d += ` L${xOf(i).toFixed(1)} ${yOf(i)}`
-  const path = document.createElementNS(svgNs, 'path')
-  path.setAttribute('d', d)
-  svg.append(path)
+  // A smooth curve through the pegs (quadratic segments between their midpoints).
+  const points = [{ x: xOf(-0.6), y: height - 30 }, ...levels.map((_, i) => ({ x: xOf(i), y: yOf(i) })), { x: xOf(rows - 0.4), y: yOf(rows - 0.4) }]
+  let d = `M${points[0].x.toFixed(1)} ${points[0].y}`
+  for (let i = 1; i < points.length - 1; i++) d += ` Q${points[i].x.toFixed(1)} ${points[i].y} ${((points[i].x + points[i + 1].x) / 2).toFixed(1)} ${(points[i].y + points[i + 1].y) / 2}`
+  // A worn dirt path: verge, packed earth, a pale centre line.
+  for (const part of ['verge', 'earth', 'centre']) {
+    const path = document.createElementNS(svgNs, 'path')
+    path.setAttribute('d', d)
+    path.setAttribute('class', part)
+    svg.append(path)
+  }
   trail.append(svg)
   // The salaš at the start of the trail.
   const hut = el('button', 'map-salas')
@@ -168,7 +176,10 @@ export function mapScreen(levels: readonly LevelSpec[], p: Progress2, actions: M
   requestAnimationFrame(() => {
     const at = yOf(Math.max(0, next < 0 ? rows - 1 : next))
     scroller.scrollTop = Math.max(0, at - scroller.clientHeight * 0.6)
+    report()
   })
+  const report = () => actions.scroll?.(1 - scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight))
+  scroller.addEventListener('scroll', report, { passive: true })
   return root
 }
 
@@ -292,6 +303,12 @@ export function levelResults(level: LevelSpec, result: DayResult, payout: Payout
   if (result.herbs) line('herb', `${result.herbs}`, `+${payout.herbs}`)
   if (payout.cabbage) line('cabbage', t('cabbage'), `−${payout.cabbage}`, true)
   if (payout.stars) line('star', `+${payout.newStars}`, `+${payout.stars}`)
+  // The purse at the top of the card: coins fly into it from the total once it has counted up.
+  const purse = el('span', 'chip purse')
+  const purseValue = el('span', '', `${p.coins - payout.coins}`)
+  purse.append(icon('coin'), purseValue)
+  purse.setAttribute('aria-hidden', 'true')
+  panel.append(purse)
   const total = el('div', 'pay-total')
   const coins = el('span', '', '0')
   coins.dataset.testid = 'earned'
@@ -348,19 +365,111 @@ export function levelResults(level: LevelSpec, result: DayResult, payout: Payout
       setTimeout(countIn, Math.max(25, 800 / icons.length))
       return
     }
-    ;[...stars.children].forEach((s, k) => setTimeout(() => k < result.stars && s.classList.add('on', 'pop'), 180 * k))
+    ;[...stars.children].forEach((s, k) =>
+      setTimeout(() => {
+        if (k >= result.stars) return
+        s.classList.add('on', 'pop')
+        burst(s as HTMLElement)
+      }, 260 * k),
+    )
     const steps = 18
     let k = 0
     const tick = () => {
       k++
       coins.textContent = `${Math.round((payout.coins * k) / steps)}`
       if (k < steps && root.isConnected) setTimeout(tick, 40)
+      else if (root.isConnected) flyCoins(total, purse, purseValue, p.coins - payout.coins, payout.coins)
     }
     tick()
   }
   setTimeout(countIn, 250)
   return root
 }
+
+const calm = () => document.documentElement.classList.contains('reduce-motion')
+
+/** A ring of gold sparks round a star that just popped in. */
+function burst(star: HTMLElement): void {
+  if (calm()) return
+  const box = star.getBoundingClientRect()
+  const panel = star.closest('.panel') as HTMLElement | null
+  if (!panel) return
+  const origin = panel.getBoundingClientRect()
+  for (let i = 0; i < 8; i++) {
+    const spark = el('span', 'star-burst')
+    const a = (i / 8) * Math.PI * 2
+    spark.style.left = `${box.left - origin.left + panel.scrollLeft + box.width / 2}px`
+    spark.style.top = `${box.top - origin.top + panel.scrollTop + box.height / 2}px`
+    panel.append(spark)
+    spark
+      .animate([{ transform: 'translate(0, 0) scale(1)', opacity: 1 }, { transform: `translate(${Math.cos(a) * 46}px, ${Math.sin(a) * 46}px) scale(0.2)`, opacity: 0 }], { duration: 520, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' })
+      .finished.then(() => spark.remove(), () => spark.remove())
+  }
+}
+
+/** Coins fly from the day's total into the purse, which counts up as each lands. */
+function flyCoins(from: HTMLElement, to: HTMLElement, value: HTMLElement, before: number, amount: number): void {
+  if (amount <= 0) return
+  const done = () => {
+    value.textContent = `${before + amount}`
+    to.classList.remove('bump')
+    void to.offsetWidth
+    to.classList.add('bump')
+  }
+  if (calm()) return done()
+  const a = from.getBoundingClientRect()
+  const b = to.getBoundingClientRect()
+  const n = Math.min(10, Math.max(3, Math.round(amount / 25)))
+  for (let i = 0; i < n; i++) {
+    const coin = icon('coin', 'icon fly-coin')
+    const x0 = a.left + a.width * (0.3 + 0.4 * ((i * 37) % 10) / 10)
+    const y0 = a.top + a.height / 2
+    const x1 = b.left + 18
+    const y1 = b.top + b.height / 2
+    coin.style.left = `${x0}px`
+    coin.style.top = `${y0}px`
+    document.body.append(coin)
+    const lift = -60 - ((i * 23) % 40)
+    coin
+      .animate(
+        [
+          { transform: 'translate(0, 0) scale(0.6)', opacity: 0 },
+          { transform: `translate(${(x1 - x0) * 0.35}px, ${lift}px) scale(1.15)`, opacity: 1, offset: 0.35 },
+          { transform: `translate(${x1 - x0}px, ${y1 - y0}px) scale(0.8)`, opacity: 1 },
+        ],
+        { duration: 720, delay: i * 70, easing: 'cubic-bezier(0.5, 0, 0.6, 1)', fill: 'backwards' },
+      )
+      .finished.then(
+        () => {
+          coin.remove()
+          value.textContent = `${before + Math.round((amount * (i + 1)) / n)}`
+          to.classList.remove('bump')
+          void to.offsetWidth
+          to.classList.add('bump')
+          if (i === n - 1) done()
+        },
+        () => coin.remove(),
+      )
+  }
+}
+
+/** A short parchment toast at the top of the screen (a building put up, a look bought, a new rank). */
+export function toast(iconName: IconName, title: string, sub = '', gold = false): void {
+  let layer = document.querySelector<HTMLElement>('.toast-layer')
+  if (!layer) {
+    layer = el('div', 'toast-layer')
+    document.body.append(layer)
+  }
+  const node = el('div', `toast${gold ? ' gold' : ''}`)
+  node.setAttribute('role', 'status')
+  node.dataset.testid = 'toast'
+  const text = el('span', '', title)
+  if (sub) text.append(el('span', 'toast-sub', sub))
+  node.append(icon(iconName), text)
+  layer.replaceChildren(node)
+  setTimeout(() => node.remove(), 3000)
+}
+
 
 function goalReached(level: LevelSpec, r: DayResult): string {
   switch (level.goal.type) {

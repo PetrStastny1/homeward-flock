@@ -159,5 +159,12 @@
   "neighbourBill": "Účet od souseda",
   "village": "Ovce z vesnice: kožich za půl ceny",
   "chapterDone": "Kapitola 1 dokončena! Další údolí se chystají.",
-  "milkToday": "Mléko dnes"
+  "milkToday": "Mléko dnes",
+  "built": "Postaveno!",
+  "bought": "Je tvoje!",
+  "controls": "Ovládání",
+  "controlsStick": "Joystick",
+  "controlsTap": "Ťukání",
+  "hintStick": "Táhni prstem po trávě a pastýř půjde",
+  "rankUpToast": "Nová hodnost"
 }

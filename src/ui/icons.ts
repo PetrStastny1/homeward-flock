@@ -55,6 +55,14 @@ export const ICONS = {
   hat: svg('<ellipse cx="24" cy="32" rx="20" ry="6" fill="#3b2c20"/><path d="M12 31c0-10 4-17 12-17s12 7 12 17z" fill="#4a3426"/><path d="M12 27h24v4H12z" fill="#d6463a"/>'),
   rank: svg('<path d="M24 4l6 6h8v8l6 6-6 6v8h-8l-6 6-6-6h-8v-8l-6-6 6-6v-8h8z" fill="#f2b62c" stroke="#7a4b10" stroke-width="2.5" stroke-linejoin="round"/><path d="M16 26l5 5 11-11" fill="none" stroke="#7a4b10" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>'),
   target: svg('<circle cx="24" cy="24" r="18" fill="#fff7e8" stroke="#d6463a" stroke-width="4"/><circle cx="24" cy="24" r="10" fill="none" stroke="#d6463a" stroke-width="4"/><circle cx="24" cy="24" r="3.5" fill="#d6463a"/>'),
+  /** Valachian embroidery: a red flower with leaves and buds (the HUD bar's ends). */
+  ornament: svg(
+    '<g fill="#5f8f3a"><path d="M24 30c-9 2-15-2-17-7 7-1 13 1 17 7zM24 30c9 2 15-2 17-7-7-1-13 1-17 7z"/><path d="M24 34c-6 5-12 6-16 3 4-4 10-5 16-3zM24 34c6 5 12 6 16 3-4-4-10-5-16-3z"/></g><g fill="#d9473a"><circle cx="24" cy="10" r="2.6"/><circle cx="8" cy="18" r="2.2"/><circle cx="40" cy="18" r="2.2"/><circle cx="10" cy="38" r="2"/><circle cx="38" cy="38" r="2"/></g><g fill="#e24a3b" stroke="#8c2b1c" stroke-width="1.2"><ellipse cx="24" cy="17" rx="4" ry="6"/><ellipse cx="24" cy="31" rx="4" ry="6"/><ellipse cx="17" cy="24" rx="6" ry="4"/><ellipse cx="31" cy="24" rx="6" ry="4"/></g><circle cx="24" cy="24" r="4.2" fill="#f4b62a" stroke="#8c2b1c" stroke-width="1.2"/>',
+  ),
+  /** A laurel sprig under the big round buttons and beside the timer. */
+  sprig: svg('<path d="M4 30c8 4 16 4 20 0 4 4 12 4 20 0" fill="none" stroke="#7a9a3a" stroke-width="2.2" stroke-linecap="round"/><g fill="#9cbf4a" stroke="#5f7f2a" stroke-width="1"><ellipse cx="9" cy="27" rx="4" ry="2" transform="rotate(-30 9 27)"/><ellipse cx="15" cy="30" rx="4" ry="2" transform="rotate(-15 15 30)"/><ellipse cx="33" cy="30" rx="4" ry="2" transform="rotate(15 33 30)"/><ellipse cx="39" cy="27" rx="4" ry="2" transform="rotate(30 39 27)"/></g><circle cx="24" cy="30" r="2.2" fill="#f4b62a"/>'),
+  /** The barn on the Home button (as in Petr's reference). */
+  barn: svg('<path d="M5 21L24 7l19 14v4H5z" fill="#c9652f" stroke="#5e2f14" stroke-width="2.5" stroke-linejoin="round"/><path d="M9 23h30v18H9z" fill="#e58a3c" stroke="#5e2f14" stroke-width="2.5"/><path d="M15 27h18v14H15z" fill="#8a4a22" stroke="#5e2f14" stroke-width="2"/><path d="M15 27l18 14M33 27L15 41" stroke="#e9a35a" stroke-width="2"/><path d="M19 15h10v5H19z" fill="#5e2f14"/>'),
 } as const
 
 export type IconName = keyof typeof ICONS

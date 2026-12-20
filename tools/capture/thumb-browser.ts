@@ -6,6 +6,9 @@
 //
 // Usage: node tools/capture/thumb-browser.ts <baseUrl>
 // v1: LEVELS=1,5,10 plays those levels (from the day card, no upgrades) with the level bot (STYLE=careful|human).
+// Look pass: CONTROLS=joystick drives the shepherd with a real dragged touch stick instead (the goal's next
+// waypoint on the walkable path sets the thumb's direction, as a player steers round rocks and over bridges);
+// CONTROLS=tap (default) keeps the tap-to-move thumb.
 // Env: START_DAY=1 VIEW=390x844 DPR=1 DAYS=3 STYLE=careful|human|linger FPS=20 SHOTS="1@8,3@70" (day@seconds) SHOT_RESULTS=1 SHOT_SHOP=1
 //      VIDEO_DAY=1 VIDEO_EVERY=4 (one video frame every N steps) OUT=/tmp/hf-capture
 import { chromium, type CDPSession, type Page } from '@playwright/test'
@@ -22,6 +25,7 @@ const shots = new Set((process.env.SHOTS ?? '').split(',').filter(Boolean))
 const videoDay = Number(process.env.VIDEO_DAY ?? 0)
 const videoEvery = Number(process.env.VIDEO_EVERY ?? 4)
 const touch = vw < vh || process.env.TOUCH === '1'
+const controls = process.env.CONTROLS === 'joystick' ? 'joystick' : 'tap'
 mkdirSync(out, { recursive: true })
 if (videoDay) {
   rmSync(`${out}/frames`, { recursive: true, force: true })
@@ -40,6 +44,9 @@ interface Snapshot {
   herding: number
   /** The tap goes to a wolf's edge arrow (HUD), not the playfield. */
   marker: boolean
+  /** Joystick: a wolf to tap, and the spot to walk to. */
+  chase?: boolean
+  goal?: { x: number; y: number } | null
 }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome' })
@@ -55,6 +62,9 @@ await page.addInitScript((start) => {
 }, startDay)
 await page.goto(`${base}?manual&test&lang=${process.env.LANG_CODE ?? 'en'}`)
 await page.waitForFunction(() => 'captureFrame' in window && 'homeward' in window)
+await page.evaluate((c) => (window as unknown as { homeward: { setControls: (c: string) => void } }).homeward.setControls(c), controls)
+// QUALITY=2 renders without shadow maps (quicker in a GPU-less sandbox; the logic and the input path are the same).
+if (process.env.QUALITY) await page.evaluate((q) => (window as unknown as { homeward: { setQuality: (q: number) => void } }).homeward.setQuality(q), Number(process.env.QUALITY))
 const cdp: CDPSession = await context.newCDPSession(page)
 
 let now = 1000
@@ -75,6 +85,44 @@ async function tapAt(x: number, y: number): Promise<void> {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 })
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 })
   }
+}
+/** The joystick thumb: down on the grass at the anchor, dragged along the wanted direction, lifted when there. */
+const anchor = { x: Math.round(vw * 0.5), y: Math.round(vh * 0.7) }
+let stickDown = false
+let stickGoal: { x: number; y: number } | null = null
+async function stickTo(dx: number, dy: number): Promise<void> {
+  const point = { x: anchor.x + dx, y: anchor.y + dy, id: 3 }
+  if (!stickDown) {
+    taps++
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...anchor, id: 3 }] })
+    stickDown = true
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] })
+}
+async function liftStick(): Promise<void> {
+  if (!stickDown) return
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  stickDown = false
+}
+/** One joystick step towards the remembered goal: the next waypoint on the path sets the direction. */
+async function steerStick(): Promise<void> {
+  if (!stickGoal) return liftStick()
+  const way = await page.evaluate((g) => {
+    const h = (window as unknown as { homeward: { state: () => { shepherd: { x: number; y: number }; homing: boolean; shepherd_chase?: number }; pathTo: (g: { x: number; y: number }) => { x: number; y: number }[] } }).homeward
+    const sh = h.state().shepherd
+    const left = Math.hypot(g.x - sh.x, g.y - sh.y)
+    const path = h.pathTo(g)
+    const next = path.find((p) => Math.hypot(p.x - sh.x, p.y - sh.y) > 1.5) ?? g
+    return { dx: next.x - sh.x, dy: next.y - sh.y, left }
+  }, stickGoal)
+  if (way.left < 1.2) {
+    stickGoal = null
+    return liftStick()
+  }
+  const len = Math.hypot(way.dx, way.dy) || 1
+  // Full tilt far away, easing off over the last metres (the stick maps 56 px to full speed).
+  const tilt = 60 * Math.min(1, 0.35 + way.left / 6)
+  await stickTo((way.dx / len) * tilt, (way.dy / len) * tilt)
 }
 const homeBox = async () => (await page.getByTestId('home-button').boundingBox())!
 async function tapWhistle(button: 'whistle' | 'home' = 'whistle'): Promise<void> {
@@ -98,7 +146,7 @@ const snapshot = () =>
     // v6: the Home button is pressed only once the screen shows the home call (glowing button or the red
     // countdown): the human-like bot plays on visual cues, with the sound off.
     const called = !!document.querySelector('[data-testid="home-button"][data-calling], [data-testid="home-timer"][data-mode="call"], [data-testid="home-timer"][data-mode="now"]')
-    if (choice.home && called) return { mode, time: state.time, started: state.started, result: state.result, whistle: false, home: true, thumb: null, from: null, herding: 0, marker: false }
+    if (choice.home && called) return { mode, time: state.time, started: state.started, result: state.result, whistle: false, home: true, thumb: null, from: null, herding: 0, marker: false, chase: false, goal: null }
     const sh = state.shepherd
     let thumb: (P & { behind: boolean }) | null = null
     if (choice.chase !== null) {
@@ -109,7 +157,7 @@ const snapshot = () =>
       if (marker) {
         const r = marker.getBoundingClientRect()
         thumb = { x: r.x + r.width / 2, y: r.y + r.height / 2, behind: false }
-        return { mode, time: state.time, started: state.started, result: state.result, whistle: false, home: false, thumb, from: null, herding: 0, marker: true }
+        return { mode, time: state.time, started: state.started, result: state.result, whistle: false, home: false, thumb, from: null, herding: 0, marker: true, chase: true, goal: null }
       }
     } else if (choice.goto) {
       // A tap on the shepherd himself (to stop him) aims at his body, not his feet.
@@ -123,7 +171,7 @@ const snapshot = () =>
         else thumb = { ...thumb, x: thumb.x + (thumb.x - h.toScreen(sh.x, sh.y).x) * 4, y: thumb.y + (thumb.y - h.toScreen(sh.x, sh.y).y) * 4 }
       }
     }
-    return { mode, time: state.time, started: state.started, result: state.result, whistle: choice.whistle, home: false, thumb, from: h.toScreen(sh.x, sh.y, 1), marker: false, herding: Math.max(0, ...state.wolves.filter((w) => w.state === 'herding').map((w) => w.timer)) }
+    return { mode, time: state.time, started: state.started, result: state.result, whistle: choice.whistle, home: false, thumb, from: h.toScreen(sh.x, sh.y, 1), marker: false, chase: choice.chase !== null, goal: choice.goto, herding: Math.max(0, ...state.wolves.filter((w) => w.state === 'herding').map((w) => w.timer)) }
   }, style)
 
 const results: Snapshot['result'][] = []
@@ -154,7 +202,19 @@ for (let d = 1; d <= rounds; d++) {
     // lets the browser see the finger held down long enough to count as a hold (quick move), not a tap.
     if (videoDay === d && n % videoEvery === 0) await page.screenshot({ path: `${out}/frames/${String(videoFrame++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 88, timeout: 180_000 })
     // The bot paces itself (it looks again twice a second), so every choice it makes is acted on.
-    {
+    if (controls === 'joystick') {
+      // Whistle, Home and wolves are taps (the thumb comes off the stick first); walking is the stick.
+      if (snap.home || snap.whistle || snap.marker || snap.chase) {
+        await liftStick()
+        stickGoal = null
+        if (snap.home) await tapWhistle('home')
+        else if (snap.whistle) await tapWhistle()
+        else if (snap.thumb) await tapAt(snap.thumb.x, snap.thumb.y)
+      } else {
+        if (snap.goal) stickGoal = snap.goal
+        await steerStick()
+      }
+    } else {
       if (snap.home) await tapWhistle('home')
       else if (snap.whistle) await tapWhistle()
       else if (snap.marker && snap.thumb) await tapAt(snap.thumb.x, snap.thumb.y)
@@ -195,7 +255,10 @@ for (let d = 1; d <= rounds; d++) {
     }
     await step()
     n++
+    if (process.env.PROGRESS && n % 100 === 0) console.log(`  step ${n}, day time ${snap.time.toFixed(1)} s`)
   }
+  await liftStick()
+  stickGoal = null
   // Ending pause, then the results count up.
   for (let i = 0; i < fps * 2; i++) {
     if (videoDay === d && i % videoEvery === 0) await page.screenshot({ path: `${out}/frames/${String(videoFrame++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 88 })

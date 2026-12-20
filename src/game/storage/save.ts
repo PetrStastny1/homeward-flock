@@ -19,7 +19,15 @@ export interface Settings {
   reduceMotion: boolean | null
   /** v5: the shepherd goes after a wolf that grabs a sheep next to him, without a tap. */
   autoDefend: boolean
+  /** Look pass: a floating joystick (default) or the tap-to-move scheme. Keys and a gamepad work with both. */
+  controls: Controls
+  /** Look pass: the render quality step the adaptive loop settled on (0 = full), null until measured. */
+  quality: number | null
 }
+
+export type Controls = 'joystick' | 'tap'
+/** Quality steps: full, lower resolution, no shadow maps, no grading pass, thinner vegetation. */
+export const QUALITY_STEPS = 5
 
 export interface Saved {
   version: 2
@@ -30,7 +38,7 @@ export interface Saved {
   dayInProgress: DaySnapshot | null
 }
 
-export const DEFAULT_SETTINGS: Settings = { sfx: 0.8, music: 0.5, zoom: 'normal', reduceMotion: null, autoDefend: true }
+export const DEFAULT_SETTINGS: Settings = { sfx: 0.8, music: 0.5, zoom: 'normal', reduceMotion: null, autoDefend: true, controls: 'joystick', quality: null }
 export function freshSave(): Saved {
   return { version: 2, progress: newProgress(), locale: null, settings: DEFAULT_SETTINGS, dayInProgress: null }
 }
@@ -45,6 +53,8 @@ export function readSettings(s: Partial<Settings> | undefined, sound = true): Se
     zoom: s?.zoom === 'near' || s?.zoom === 'far' ? s.zoom : 'normal',
     reduceMotion: typeof s?.reduceMotion === 'boolean' ? s.reduceMotion : null,
     autoDefend: s?.autoDefend !== false,
+    controls: s?.controls === 'tap' ? 'tap' : 'joystick',
+    quality: typeof s?.quality === 'number' && Number.isInteger(s.quality) && s.quality >= 0 && s.quality < QUALITY_STEPS ? s.quality : null,
   }
 }
 

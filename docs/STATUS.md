@@ -1,11 +1,59 @@
 # Status: Homeward Flock
 
-Updated 2026-12-20 (v1 phase 1 on branch `v1`, from `prototype-v2` c20e44e: levels, the salaš, events; after Petr played v6).
+Updated 2026-12-20 (look pass on branch `look`; before it v1 phase 1 on branch `v1`, from `prototype-v2` c20e44e: levels, the salaš, events; after Petr played v6).
 
 - **Goal now:** v1 per the plan /home/claude/research/pastyr-postup.md. Phase 1 (this branch) = chapter 1 "Jaro pod salaší" playable end to end; Petr plays it before phase 2.
 - **Repo:** https://github.com/PetrStastny1/homeward-flock. Work on `v1`; `main` and `gh-pages` are untouched (the coordinator deploys `dist/`).
 - **Run:** `npm run dev`, then open the printed URL. `?lang=cs|en`, `?sheep=40` (flock size override), `?test` (hooks for tools), `?manual` (stepped clock for captures), `?procedural` (skip the glTF characters).
 - **Levels:** `npm run levels [runs]` rebuilds `src/content/levels.json` from `src/game/logic/campaign.ts` and the bots (about 20 min with 10 runs on 2 cores); `LEVELS=3,5 node tools/levels.ts 4` checks some levels without writing. `npm run economy [careful|human|naive] [campaigns]` plays the chapter in order with purchases.
+
+## Look pass (branch `look`, from `v1`)
+
+Goal: the game as close as a 60 fps web game allows to Petr's references, `docs/design/reference/petr-reference.png`
+(map, day card, salaš, pasture) and `petr-pasture.png` (the in-day screen he likes, supersedes the first pasture
+panel). Local branch only: no push, no deploy.
+
+- **UI, every screen.** Tokens (`src/styles/tokens.css`) rewritten: cream parchment, folk red, meadow green, gold,
+  the dark green HUD bar, the striped ribbon, lips, the spring curve; Baloo 2 self-hosted (Czech glyphs). One
+  family of parts in `main.css`: ribbon-edged cards that spring in, pill chips, round icon buttons, chunky buttons
+  with a lip, a press-in and a springy release on every pressable. Restyled: title, settings (new Ovládání row),
+  pause, confirm, map (dirt path, ringed pegs: won green, current red, locked grey; event badges and gifts), day
+  card (big goal badge with the red count, star rules, the reward row, Mapa / Na pastvu), results (stars pop with
+  sparks, coins fly from the total into the purse chip and it counts up, rank-up badge pops), the salaš sheet
+  (illustrated icons, gold tier pips, green ticks, a built card pulses), toasts (building bought, look bought),
+  event banners, the home call, the first-move hint (parchment bubble with the bouncing hand). Reduced motion
+  turns off every loop, flight, spring and pop (system setting or Settings → Méně pohybu).
+- **In-day HUD (second reference).** Dark green bar with embroidered flowers holding goal (with tick), coins and
+  flock; day arc (sun → house → moon) with the "☾ m:ss" pill between sprigs and the safe-departure line under
+  it; pause and the framed minimap on the right; big Domů (barn) bottom left and the whistle bottom right, both
+  with sprigs.
+- **Joystick (Petr).** Default "Joystick": drag anywhere on the grass and a cream ring with a knob appears under
+  the thumb (dead zone, speed scales with tilt); a quick tap still taps (wolf → pursuit, shepherd, ground). Home
+  and whistle stay where the reference has them. "Ťukání" keeps the v1 scheme. Keys and a gamepad (left stick,
+  A whistle, B/Y home, Start pause) work in both. Logic: `DayInput.dir` length ≤ 1 scales the walk
+  (`src/game/logic/stick.ts`, tests in `stick.test.ts`); the choice is saved (`settings.controls`).
+- **3D.** Warm golden light all day, the sun ahead-left with a glow in the sky, PCF soft shadow maps round the view
+  (shadows from the flock, the figures, rocks and grove trees), haze scaled to the camera distance, a grading
+  filter. Sheep: a cloud of 44 cream puffs with near-black face and legs. Shepherd: white shirt, red vest with
+  brass buttons, brown trousers, wide black hat with an orange band and a feather, a staff with carved rings.
+  Wildflower drifts (lupins, daisies, buttercups) along the forest edges, the stream and the rocks, a sprinkle
+  everywhere else. Camera: behind-above the shepherd, the pasture and the hills ahead (wolf warnings zoom out). The
+  map looks down the valley from high up and pans with the trail; the salaš sheet faces the pen and buildings.
+- **Adaptive quality.** Rungs: full → resolution 0.8 → no shadow map → no grading → fewer flowers and resolution
+  0.65; steps down while frames run under ~54 fps, saved in `settings.quality`. Phones use a 1024 shadow map.
+
+Gaps against the references (honest): the 3D is still low-poly toon, not the painted/rendered look; no big
+broadleaf tree, tourist-mark rock, lying collie (the dog sits), home pin over the gate or misty pine depth; the
+salaš is behind the camera in play (the valley runs away from the pen), so the in-play shot cannot show the cabin
+ahead as the reference does; the map is the 3D valley under a DOM trail, not a painted illustration (cabins and
+the stream show only where the trail passes them); the sheep do not have a separate grazing head-down animation
+beyond the existing one.
+
+Checks and numbers for this pass are listed under "Look pass checks" below.
+
+### Look pass checks
+
+(filled in at handoff)
 
 ## v1 phase 1 (Petr's feedback on v6)
 

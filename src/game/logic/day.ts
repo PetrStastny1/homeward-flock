@@ -89,7 +89,7 @@ export interface Wolf extends Body {
 export interface DayInput {
   /** World point the finger or mouse holds: the shepherd walks toward it. */
   target: Vec | null
-  /** Keyboard direction (unit or zero). Wins over the target. */
+  /** Walking direction from the keys, the joystick or a gamepad; a length under 1 walks slower (stick tilt). Wins over the target. */
   dir: Vec | null
   whistle: boolean
   /** Send the dog to this point (kept for tests and tools; the touch controls leave the dog to itself). */
@@ -482,8 +482,9 @@ function moveShepherd(state: DayState, input: DayInput, dt: number, events: DayE
   }
   if (input.dir && (input.dir.x || input.dir.y)) {
     const len = Math.hypot(input.dir.x, input.dir.y)
-    wantX = (input.dir.x / len) * SHEPHERD_SPEED
-    wantY = (input.dir.y / len) * SHEPHERD_SPEED
+    const speed = SHEPHERD_SPEED * Math.min(1, len)
+    wantX = (input.dir.x / len) * speed
+    wantY = (input.dir.y / len) * speed
     s.dest = null
     s.path = []
     s.chase = -1

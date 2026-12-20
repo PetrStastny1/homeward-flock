@@ -26,6 +26,17 @@ swing), primitives merged by material, keyframes resampled, vertices quantized a
 EXT_meshopt_compression (glTF-Transform 4, meshoptimizer). Materials are replaced at runtime by the game's toon
 materials in its own palette.
 
+## Font (src/assets/fonts/)
+
+**Baloo 2** by Ek Type (https://github.com/EkType/Baloo2), SIL Open Font License 1.1 (full text in
+`src/assets/fonts/OFL-Baloo2.txt`). The two variable `woff2` subsets (latin and latin-ext, weights 400–800,
+which together cover Czech) were taken from the npm package `@fontsource-variable/baloo-2` 5.x and are
+self-hosted (no font CDN).
+
+Look pass note: the new 3D pieces (fluffy fleece, vest, hat, lupins, daisies, staff rings) are procedural
+geometry written in `src/game/render3d/models.ts`; no further third-party models or textures were added
+(Poly Haven was not reachable from the build sandbox).
+
 ## Libraries
 
 - three.js (MIT), including its GLTFLoader, SkeletonUtils and the meshoptimizer decoder (MIT) shipped with it.

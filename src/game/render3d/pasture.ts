@@ -1,6 +1,7 @@
 import {
   AdditiveBlending,
   BackSide,
+  PCFSoftShadowMap,
   BufferGeometry,
   CircleGeometry,
   GreaterDepth,
@@ -51,6 +52,8 @@ import {
   bellGeometry,
   bridgeGeometry,
   bushGeometry,
+  daisyGeometry,
+  lupinGeometry,
   fleeceGeometry,
   flowerClumpGeometry,
   flowerGeometry,
@@ -86,6 +89,8 @@ const CHASE_DASHES = 64
 const DASH = 1.1
 const DASH_GAP = 0.75
 const SWING_SECONDS = 0.55
+/** Half the side of the shadow map's box round the view, metres. */
+const SHADOW_HALF = 42
 
 interface Light {
   at: number
@@ -103,9 +108,10 @@ interface Light {
  * Dusk sun stays amber then turns a neutral moonlight: no magenta in the light, so white wool never goes pink.
  */
 const LIGHT: readonly Light[] = [
-  { at: 0, skyTop: '#8fc3ea', sky: '#e2eef0', sun: '#fff1d8', sunPower: 2.1, hemiSky: '#e8f3ff', hemiGround: '#7d9a58', hemiPower: 1.25 },
-  { at: 0.3, skyTop: '#7fbde9', sky: '#d4ecf5', sun: '#fffaf0', sunPower: 2.3, hemiSky: '#eef6ff', hemiGround: '#82a05a', hemiPower: 1.3 },
-  { at: GOLDEN_AT, skyTop: '#9cc0e4', sky: '#fbe1b2', sun: '#ffdca0', sunPower: 2.3, hemiSky: '#fff1dc', hemiGround: '#8c9a62', hemiPower: 1.25 },
+  // Look pass: warm from the start (Petr's reference is a golden late afternoon), golden by mid-day.
+  { at: 0, skyTop: '#86bce6', sky: '#f3e6cc', sun: '#ffe7bf', sunPower: 2.6, hemiSky: '#fff0d8', hemiGround: '#7fa652', hemiPower: 1.3 },
+  { at: 0.3, skyTop: '#7db7e4', sky: '#f6e2bd', sun: '#ffe2b0', sunPower: 2.8, hemiSky: '#fff0d6', hemiGround: '#82aa55', hemiPower: 1.3 },
+  { at: GOLDEN_AT, skyTop: '#8fb6e0', sky: '#fcd9a4', sun: '#ffcf86', sunPower: 2.9, hemiSky: '#ffe8c8', hemiGround: '#8aa858', hemiPower: 1.25 },
   { at: DUSK_AT, skyTop: '#8a9ad6', sky: '#f6c7a8', sun: '#ffe6c6', sunPower: 1.9, hemiSky: '#e8e8ee', hemiGround: '#7c8a78', hemiPower: 1.2 },
   { at: 0.86, skyTop: '#5f6fb8', sky: '#c3b2dc', sun: '#dcdcec', sunPower: 1.4, hemiSky: '#d6dbf4', hemiGround: '#6f7f8c', hemiPower: 1.15 },
   { at: 1, skyTop: '#3e4d94', sky: '#93a2d8', sun: '#c4ccff', sunPower: 1.05, hemiSky: '#bcc8f4', hemiGround: '#5d6e86', hemiPower: 1.1 },
@@ -369,13 +375,37 @@ export class Pasture {
   /** Set by the app: the shepherd is selected (gold ring), and where the pointer hovers (ghost preview). */
   selected = false
   hover: { x: number; y: number } | null = null
+  /** Where the camera looks on the ground and how far back it is (the shadow box and the haze follow them). */
+  private readonly lookAt = new Vector3()
+  private viewDistance = 46
+  /** Look pass: the wildflower meshes and their full counts, thinned by the vegetation quality step. */
+  private readonly wildflowers: { mesh: InstancedMesh; full: number }[] = []
+  private vegetation = 1
   /** Milliseconds the last renderer.render() call held the main thread (with software GL that includes rasterising). */
   drawMs = 0
 
   constructor(canvas: HTMLCanvasElement, keepFrames: boolean) {
     this.renderer = new WebGLRenderer({ canvas, antialias: (devicePixelRatio || 1) < 1.5, powerPreference: 'high-performance', preserveDrawingBuffer: keepFrames })
+    // Draw calls and triangles summed over every pass of a frame (shadow map, world, shepherd), reset per frame.
+    this.renderer.info.autoReset = false
     this.scene.fog = this.fog
     this.scene.add(this.hemi, this.sun, this.sun.target, this.valleyGroup, this.penLight)
+    // Look pass: soft long shadows from the low golden sun (a shadow map round the view; quality step 2 drops it).
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = PCFSoftShadowMap
+    this.sun.castShadow = true
+    this.sun.shadow.mapSize.set(2048, 2048)
+    this.sun.shadow.bias = -0.0006
+    this.sun.shadow.normalBias = 0.05
+    this.sun.shadow.radius = 3
+    const sc = this.sun.shadow.camera
+    sc.left = -SHADOW_HALF
+    sc.right = SHADOW_HALF
+    sc.top = SHADOW_HALF
+    sc.bottom = -SHADOW_HALF
+    sc.near = 10
+    sc.far = 420
+    sc.layers.enable(1)
     this.toon = new MeshToonMaterial({ vertexColors: true, gradientMap: rimMaterial('#000000', 0).gradientMap })
     this.figure = rimMaterial('#fff1d6', 0.28)
     // Thin red edge only: the wolf's body must read first, the enemy red second.
@@ -391,9 +421,10 @@ export class Pasture {
       side: BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: { top: { value: new Color() }, horizon: { value: new Color() } },
+      uniforms: { top: { value: new Color() }, horizon: { value: new Color() }, sunDir: { value: new Vector3(0, 0.3, -1).normalize() }, glow: { value: new Color('#ffd9a0') } },
       vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'uniform vec3 top; uniform vec3 horizon; varying vec3 vDir;\nvoid main() {\n  float h = clamp(vDir.y * 2.2, 0.0, 1.0);\n  gl_FragColor = vec4(mix(horizon, top, pow(h, 0.8)), 1.0);\n  #include <colorspace_fragment>\n}',
+      // Look pass: a warm glow round the sun (top left in the default view).
+      fragmentShader: 'uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 glow; varying vec3 vDir;\nvoid main() {\n  float h = clamp(vDir.y * 2.2, 0.0, 1.0);\n  vec3 c = mix(horizon, top, pow(h, 0.8));\n  float s = max(dot(normalize(vDir), sunDir), 0.0);\n  c += glow * (pow(s, 5.0) * 0.45 + pow(s, 90.0) * 0.9);\n  gl_FragColor = vec4(c, 1.0);\n  #include <colorspace_fragment>\n}',
     })
     this.sky = new Mesh(new SphereGeometry(520, 24, 12), this.skyMaterial)
     this.sky.renderOrder = -1
@@ -418,6 +449,7 @@ export class Pasture {
     const shadowMaterial = new MeshBasicMaterial({ map: this.dot, color: '#24401c', transparent: true, opacity: 0.34, depthWrite: false })
     this.shadows = new InstancedMesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shadowMaterial, MAX_SHEEP + MAX_LAMBS + 2 + MAX_DOGS + MAX_WOLVES)
     this.shadows.renderOrder = 1
+    for (const m of [this.fleece, this.heads, this.legs]) m.castShadow = true
     for (const m of [this.fleece, this.heads, this.legs, this.bell, this.shadows]) {
       m.frustumCulled = false
       m.count = 0
@@ -552,6 +584,7 @@ export class Pasture {
     this.wolfRims = [this.wolfMaterial, ...(factory.wolfRimMaterials().filter((m) => 'rimStrength' in m) as RimMaterial[])]
     const swap = <T extends { root: Group }>(old: T, next: T, scale: number): T => {
       next.root.scale.setScalar(scale)
+      next.root.traverse((o) => (o.castShadow = true))
       next.root.visible = old.root.visible
       this.scene.remove(old.root)
       this.scene.add(next.root)
@@ -631,6 +664,7 @@ export class Pasture {
     // Everything outside the valley is forest floor or hills.
     const ground = new Mesh(new PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), mottledGround(new MeshLambertMaterial({ color: '#6a9a50' })))
     ground.position.y = -0.05
+    ground.receiveShadow = true
     this.scene.add(ground)
     const rand = seeded(42)
     const m = new Matrix4()
@@ -797,6 +831,7 @@ export class Pasture {
     const uv = meadow.geometry.getAttribute('uv')
     for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i))
     meadow.position.y = 0.01
+    meadow.receiveShadow = true
     this.valleyGroup.add(meadow)
 
     // Tufts on every tile worth grazing.
@@ -845,6 +880,8 @@ export class Pasture {
       rocks.setMatrixAt(i, m)
     })
     rocks.count = valley.rocks.length
+    rocks.castShadow = true
+    rocks.receiveShadow = true
     this.valleyGroup.add(rocks)
 
     // Woodland groves round the core (the logic keeps bodies off their trunks), with bushes at their feet.
@@ -873,6 +910,7 @@ export class Pasture {
       })
       mesh.count = list.length
       mesh.computeBoundingSphere()
+      mesh.castShadow = true
       this.valleyGroup.add(mesh)
     }
 
@@ -920,9 +958,124 @@ export class Pasture {
       bloomMesh.setColorAt(i, b.c)
     })
     this.valleyGroup.add(clumpMesh, bloomMesh)
+    this.plantWildflowers(valley)
     // v1 level props: the cabbage field, herb bunches, the shortcut bridge.
     this.props = buildLevelProps(valley, this.toon)
     this.valleyGroup.add(this.props.group)
+  }
+
+  /**
+   * Look pass: dense wildflowers in drifts (lupins, daisies, buttercups) over the pasture, thickest at the forest
+   * edges, along the stream and round the rocks, never in the pen, the stream or the cabbage. Instances are in
+   * random order, so the vegetation quality step thins them evenly by drawing fewer.
+   */
+  private plantWildflowers(valley: Valley): void {
+    for (const w of this.wildflowers) this.valleyGroup.remove(w.mesh)
+    this.wildflowers.length = 0
+    const W = valley.width
+    const L = valley.length
+    const rand = seeded(valley.rocks.length * 7 + 11)
+    const lupins: Matrix4[] = []
+    const daisies: { m: Matrix4; yellow: boolean }[] = []
+    const q = new Quaternion()
+    const up = new Vector3(0, 1, 0)
+    const free = (x: number, y: number) => {
+      if (x < FOREST_MARGIN - 2 || x > W - FOREST_MARGIN + 2 || y < FOREST_MARGIN - 4 || y > L) return false
+      if (x > PEN.x0 - 2 && x < PEN.x1 + 2 && y > PEN.y0 - 3) return false
+      if (Math.abs(y - streamAt(x)) < STREAM_HALF + 1.2) return false
+      const c = valley.cabbage
+      if (c && x > c.x0 - 1 && x < c.x1 + 1 && y > c.y0 - 1 && y < c.y1 + 1) return false
+      return !valley.rocks.some((r) => Math.hypot(r.x - x, r.y - y) < r.r * 0.9)
+    }
+    // Drift centres: along the forest edges, by the rocks and the stream, and some out on the meadows.
+    const centres: { x: number; y: number; r: number }[] = []
+    for (let i = 0; i < 150; i++) {
+      const edge = rand()
+      const x = edge < 0.5 ? (rand() < 0.5 ? FOREST_MARGIN + rand() * 10 : W - FOREST_MARGIN - rand() * 10) : FOREST_MARGIN + rand() * (W - 2 * FOREST_MARGIN)
+      centres.push({ x, y: FOREST_MARGIN + rand() * (L - FOREST_MARGIN - 6), r: 3 + rand() * 6 })
+    }
+    for (const r of valley.rocks) if (rand() < 0.7) centres.push({ x: r.x + (rand() - 0.5) * 4, y: r.y + r.r + 1, r: 2.5 + rand() * 2 })
+    for (let x = FOREST_MARGIN; x < W - FOREST_MARGIN; x += 9) centres.push({ x, y: streamAt(x) + (rand() < 0.5 ? -1 : 1) * (STREAM_HALF + 2.5), r: 2.5 })
+    for (const c of centres) {
+      const n = Math.round(c.r * c.r * 1.5)
+      for (let i = 0; i < n; i++) {
+        const a = rand() * Math.PI * 2
+        const d = Math.sqrt(rand()) * c.r
+        const x = c.x + Math.cos(a) * d
+        const y = c.y + Math.sin(a) * d
+        if (!free(x, y)) continue
+        const s = 0.8 + rand() * 0.7
+        const m = new Matrix4().compose(new Vector3(x - W / 2, 0, y - L / 2), q.setFromAxisAngle(up, rand() * 6), new Vector3(s, s * (0.85 + rand() * 0.4), s))
+        const pick = rand()
+        if (pick < 0.38) lupins.push(m)
+        else daisies.push({ m, yellow: pick > 0.78 })
+      }
+    }
+    // A thin sprinkle everywhere else.
+    for (let i = 0; i < 2600; i++) {
+      const x = FOREST_MARGIN + rand() * (W - 2 * FOREST_MARGIN)
+      const y = FOREST_MARGIN + rand() * (L - FOREST_MARGIN)
+      if (!free(x, y)) continue
+      const s = 0.7 + rand() * 0.5
+      daisies.push({ m: new Matrix4().compose(new Vector3(x - W / 2, 0, y - L / 2), q.setFromAxisAngle(up, rand() * 6), new Vector3(s, s, s)), yellow: rand() < 0.35 })
+    }
+    const shuffle = <T>(list: T[]) => {
+      for (let i = list.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1))
+        ;[list[i], list[j]] = [list[j], list[i]]
+      }
+      return list
+    }
+    const colour = new Color()
+    const lupinMesh = new InstancedMesh(lupinGeometry(), this.toon, Math.max(1, lupins.length))
+    shuffle(lupins).forEach((m, i) => {
+      lupinMesh.setMatrixAt(i, m)
+      const hue = rand()
+      lupinMesh.setColorAt(i, colour.set(hue < 0.55 ? '#8f6ad8' : hue < 0.85 ? '#a77be6' : '#d889c8'))
+    })
+    const daisyMesh = new InstancedMesh(daisyGeometry(), this.toon, Math.max(1, daisies.length))
+    shuffle(daisies).forEach((d, i) => {
+      daisyMesh.setMatrixAt(i, d.m)
+      daisyMesh.setColorAt(i, colour.set(d.yellow ? '#ffd03a' : '#ffffff'))
+    })
+    for (const [mesh, full] of [[lupinMesh, lupins.length], [daisyMesh, daisies.length]] as const) {
+      mesh.computeBoundingSphere()
+      this.wildflowers.push({ mesh, full })
+      this.valleyGroup.add(mesh)
+    }
+    this.setVegetation(this.vegetation)
+  }
+
+  /** True when WebGL runs on a software rasteriser (no GPU): the adaptive quality starts at its lowest rung. */
+  softwareRenderer(): boolean {
+    const gl = this.renderer.getContext()
+    const ext = gl.getExtension('WEBGL_debug_renderer_info')
+    const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : ''
+    return /swiftshader|llvmpipe|software/i.test(name)
+  }
+
+  shadowMapSize(size: number): void {
+    this.sun.shadow.mapSize.set(size, size)
+  }
+
+  /** Look pass, adaptive quality: shadow maps on or off and the share of wildflowers drawn (0 … 1). */
+  setQuality(shadows: boolean, vegetation: number): void {
+    if (this.renderer.shadowMap.enabled !== shadows) {
+      this.renderer.shadowMap.enabled = shadows
+      this.sun.castShadow = shadows
+      // Materials compiled with or without shadow code must recompile.
+      this.scene.traverse((o) => {
+        const m = (o as Mesh).material
+        if (m) for (const one of Array.isArray(m) ? m : [m]) one.needsUpdate = true
+      })
+    }
+    ;(this.shadows.material as MeshBasicMaterial).opacity = shadows ? 0.2 : 0.34
+    this.setVegetation(vegetation)
+  }
+
+  private setVegetation(share: number): void {
+    this.vegetation = share
+    for (const w of this.wildflowers) w.mesh.count = Math.round(w.full * share)
   }
 
   /** Repaints the grass texels of tiles whose grass changed since the last paint. */
@@ -1021,7 +1174,7 @@ export class Pasture {
   }
 
   /** Points the camera at `view` from a fixed tilt; portrait sits farther back to show more of the flock. */
-  aim(view: CameraView, portrait: boolean, zoom = 1, pitch = 0.98): void {
+  aim(view: CameraView, portrait: boolean, zoom = 1, pitch = 0.98, yaw = 0): void {
     const W = this.valley?.width ?? 120
     const L = this.valley?.length ?? 200
     // v4: far enough back to see where the shepherd is going, the meadows and the forest edges; the figures are
@@ -1029,8 +1182,11 @@ export class Pasture {
     const distance = (portrait ? 46 : 48) * zoom
     const tx = view.x - W / 2
     const tz = view.y - L / 2
-    this.camera.position.set(tx, Math.cos(pitch) * distance, tz + Math.sin(pitch) * distance)
+    // yaw 0 looks up the valley (play); the salaš sheet turns round to face the buildings (yaw π).
+    this.camera.position.set(tx - Math.sin(yaw) * Math.sin(pitch) * distance, Math.cos(pitch) * distance, tz + Math.cos(yaw) * Math.sin(pitch) * distance)
     this.camera.lookAt(tx, 0, tz)
+    this.lookAt.set(tx, 0, tz)
+    this.viewDistance = distance
     this.camera.updateMatrixWorld()
   }
 
@@ -1080,6 +1236,7 @@ export class Pasture {
   }
 
   render(state: DayState, now: number, reduceMotion: boolean): FrameInfo {
+    this.renderer.info.reset()
     this.prepare(state.valley)
     const dt = this.lastNow ? Math.min(0.1, now - this.lastNow) : 0
     this.lastNow = now
@@ -1097,17 +1254,26 @@ export class Pasture {
     this.fog.color.copy(light.sky)
     // v1 fog: the valley's haze closes in (the HUD greys the screen round the shepherd on top of it).
     if (state.fog > 0) this.fog.color.lerp(tmpB.set('#dfe5e8'), state.fog)
-    this.fog.near = 95 - 50 * state.fog
-    this.fog.far = 340 - 230 * state.fog
+    const reach = Math.max(0, this.viewDistance - 40)
+    this.fog.near = 95 + reach - 50 * state.fog
+    this.fog.far = 340 + reach * 1.5 - 230 * state.fog
     this.hemi.color.copy(light.hemiSky)
     this.hemi.groundColor.copy(light.hemiGround)
     this.hemi.intensity = light.hemiPower
     this.sun.color.copy(light.sun)
     this.sun.intensity = light.sunPower
     // The sun crosses from the east (left) in the morning to the west in the evening, low at both ends.
+    // Look pass: the sun stands ahead and to the left of the view (top left on screen), low, so shadows fall long
+    // towards the camera; it drifts right and lower through the day.
     const arc = Math.PI * (0.08 + f * 0.84)
-    this.sun.position.set(-Math.cos(arc) * 200 + this.camera.position.x, Math.sin(arc) * 160 + 30, 40 + this.camera.position.z)
-    this.sun.target.position.set(this.camera.position.x, 0, this.camera.position.z - 60)
+    const sunX = -170 + f * 80
+    const sunY = 80 + Math.sin(arc) * 70
+    this.sun.position.set(this.lookAt.x + sunX, sunY, this.lookAt.z - 50)
+    this.sun.target.position.copy(this.lookAt)
+    this.sun.target.updateMatrixWorld()
+    // The glow in the sky sits further ahead than the light itself, so it shows in the top left of the view.
+    this.skyMaterial.uniforms.sunDir.value.set(sunX, 60, -220).normalize()
+    ;(this.skyMaterial.uniforms.glow.value as Color).copy(light.sun).multiplyScalar(f > DUSK_AT ? 0.4 : 1)
     const evening = Math.min(1, Math.max(0, (f - GOLDEN_AT) / (DUSK_AT - GOLDEN_AT)))
     this.penLight.intensity = evening * 60
     this.penGlow.visible = evening > 0

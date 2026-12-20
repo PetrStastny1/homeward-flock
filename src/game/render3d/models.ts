@@ -22,9 +22,10 @@ import { paintedGeometry, type PaintedPart } from './painted.ts'
  */
 
 export const PALETTE = {
-  fleece: '#fbf7ee',
-  fleeceShade: '#ede9e1',
-  sheepFace: '#3d3431',
+  fleece: '#fbf4e4',
+  fleeceTop: '#fffbf0',
+  fleeceShade: '#efe5cf',
+  sheepFace: '#232020',
   sheepEarIn: '#e7a7a0',
   hoof: '#2f2826',
   eyeWhite: '#ffffff',
@@ -41,7 +42,7 @@ export const PALETTE = {
   belt: '#4a2f1f',
   brass: '#e2b04a',
   hat: '#26211f',
-  hatBand: '#c2452f',
+  hatBand: '#e07a2c',
   moustache: '#5a3b25',
   staff: '#93673d',
   collieBlack: '#1f1d22',
@@ -72,35 +73,34 @@ const sphere = (detail = 12) => new SphereGeometry(1, detail, Math.max(6, Math.r
 // ---------------------------------------------------------------- sheep
 
 /** The fleece: a cluster of soft wool puffs round an oval body. Unit size: about 1.5 m nose to tail. */
+/**
+ * Look pass: a fluffy cloud of wool. A round body core covered in ~40 puffs scattered over an ellipsoid (a fixed
+ * pseudo-random spread, so every sheep shares one geometry), lighter on top, a touch shaded underneath.
+ */
 export function fleeceGeometry(): BufferGeometry {
-  const puffs: [number, number, number, number][] = [
-    [0, 0, 0, 0.5],
-    [-0.32, 0.3, 0, 0.32],
-    [0.02, 0.36, 0, 0.34],
-    [0.32, 0.29, 0, 0.3],
-    [-0.36, 0.08, 0.3, 0.3],
-    [0, 0.1, 0.34, 0.32],
-    [0.33, 0.08, 0.28, 0.29],
-    [-0.36, 0.08, -0.3, 0.3],
-    [0, 0.1, -0.34, 0.32],
-    [0.33, 0.08, -0.28, 0.29],
-    [-0.56, 0.06, 0, 0.3],
-    [0.5, 0.06, 0, 0.29],
-    [-0.18, 0.24, 0.22, 0.26],
-    [0.18, 0.24, -0.22, 0.26],
-    [-0.18, 0.24, -0.22, 0.25],
-    [0.18, 0.24, 0.22, 0.25],
-    // Tail.
-    [-0.78, 0.14, 0, 0.13],
-  ]
-  return paintedGeometry(
-    puffs.map(([x, y, z, r], i) => ({
-      geometry: i === 0 ? sphere(10) : sphere(8),
-      colour: i % 3 === 1 ? PALETTE.fleeceShade : PALETTE.fleece,
-      at: [x, y, z],
-      scale: i === 0 ? [r * 1.45, r * 0.95, r * 1.05] : [r, r, r],
-    })),
-  )
+  const parts: PaintedPart[] = [{ geometry: sphere(12), colour: PALETTE.fleeceShade, at: [0, 0.05, 0], scale: [0.72, 0.5, 0.52] }]
+  let seed = 7
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647
+    return seed / 2147483647
+  }
+  const golden = Math.PI * (3 - Math.sqrt(5))
+  const n = 44
+  for (let i = 0; i < n; i++) {
+    // Fibonacci points on the upper ~80 % of an ellipsoid (none under the belly where the legs go).
+    const y = 1 - (i / (n - 1)) * 1.55
+    const r = Math.sqrt(Math.max(0, 1 - y * y))
+    const a = i * golden
+    const px = Math.cos(a) * r * 0.74
+    const pz = Math.sin(a) * r * 0.54
+    const py = 0.06 + y * 0.42
+    const size = 0.2 + rand() * 0.09 + (y > 0.2 ? 0.03 : 0)
+    parts.push({ geometry: sphere(7), colour: y > 0.35 ? PALETTE.fleeceTop : y < -0.25 ? PALETTE.fleeceShade : PALETTE.fleece, at: [px, py, pz], scale: [size, size * 0.92, size] })
+  }
+  // The tail and a fluffy top-knot behind the head.
+  parts.push({ geometry: sphere(6), colour: PALETTE.fleece, at: [-0.82, 0.16, 0], scale: [0.14, 0.14, 0.14] })
+  parts.push({ geometry: sphere(7), colour: PALETTE.fleeceTop, at: [0.6, 0.38, 0], scale: [0.2, 0.18, 0.22] })
+  return paintedGeometry(parts)
 }
 
 /** Head on a short neck; pivot at the neck, looking along +x. Dark face, wool cap, big bright eyes. */
@@ -209,7 +209,10 @@ export function shepherdParts(): ShepherdParts {
     ]),
     // Held at the grip (y = 0): the staff runs down to the ground and up to the hook.
     crook: paintedGeometry([
-      { geometry: new CylinderGeometry(0.028, 0.032, 1.95, 8), colour: PALETTE.staff, at: [0, 0.12, 0] },
+      { geometry: new CylinderGeometry(0.03, 0.034, 1.95, 8), colour: PALETTE.staff, at: [0, 0.12, 0] },
+    // Carved rings on the staff.
+    { geometry: new TorusGeometry(0.036, 0.012, 5, 12), colour: '#6e4524', at: [0, 0.55, 0], rotate: [Math.PI / 2, 0, 0] },
+    { geometry: new TorusGeometry(0.036, 0.012, 5, 12), colour: '#6e4524', at: [0, 0.68, 0], rotate: [Math.PI / 2, 0, 0] },
       { geometry: new TorusGeometry(0.11, 0.028, 6, 16, Math.PI * 1.25), colour: PALETTE.staff, at: [0.11, 1.09, 0], rotate: [0, 0, -0.1] },
     ]),
   }
@@ -554,17 +557,65 @@ export function bridgeGeometry(): BufferGeometry {
 /** The broad black valašský hat with a red band and a feather, its brim at y = 0 (for the glTF shepherd). */
 export function hatGeometry(): BufferGeometry {
   return paintedGeometry([
-    { geometry: new CylinderGeometry(0.34, 0.34, 0.035, 24), colour: PALETTE.hat, at: [0, 0.02, 0] },
-    { geometry: new CylinderGeometry(0.15, 0.17, 0.17, 18), colour: PALETTE.hat, at: [0, 0.11, 0] },
-    { geometry: new CylinderGeometry(0.173, 0.173, 0.05, 18), colour: PALETTE.hatBand, at: [0, 0.06, 0] },
-    { geometry: sphere(8), colour: '#f0e2c0', at: [-0.06, 0.12, 0.16], scale: [0.03, 0.12, 0.02], rotate: [0.3, 0, -0.4] },
+    // Look pass: a wide black brim, a round crown, an orange band and a feather (Petr's reference).
+    { geometry: new CylinderGeometry(0.44, 0.44, 0.035, 28), colour: PALETTE.hat, at: [0, 0.02, 0] },
+    { geometry: new CylinderGeometry(0.15, 0.18, 0.18, 18), colour: PALETTE.hat, at: [0, 0.12, 0] },
+    { geometry: sphere(10), colour: PALETTE.hat, at: [0, 0.21, 0], scale: [0.15, 0.06, 0.15] },
+    { geometry: new CylinderGeometry(0.183, 0.183, 0.06, 18), colour: PALETTE.hatBand, at: [0, 0.065, 0] },
+    { geometry: sphere(8), colour: '#f2e4bf', at: [-0.05, 0.2, 0.17], scale: [0.035, 0.16, 0.025], rotate: [0.35, 0, -0.5] },
+    { geometry: sphere(6), colour: '#c98a3a', at: [-0.08, 0.3, 0.2], scale: [0.02, 0.07, 0.02], rotate: [0.35, 0, -0.5] },
   ])
+}
+
+/**
+ * Look pass: the red vest over the white shirt, open at the front (+x), with brass buttons; drawn round the
+ * glTF shepherd's torso. Painted white so the vest looks tint it through the material colour.
+ */
+export function vestGeometry(): BufferGeometry {
+  const gap = 0.75
+  const shell = new CylinderGeometry(0.19, 0.215, 0.5, 20, 1, true, Math.PI / 2 + gap / 2, Math.PI * 2 - gap)
+  const parts: PaintedPart[] = [
+    { geometry: shell, colour: '#ffffff', at: [0, 0, 0], scale: [0.78, 1, 1] },
+    // Shoulder straps.
+    { geometry: new BoxGeometry(0.05, 0.05, 0.08), colour: '#ffffff', at: [0, 0.26, 0.12] },
+    { geometry: new BoxGeometry(0.05, 0.05, 0.08), colour: '#ffffff', at: [0, 0.26, -0.12] },
+  ]
+  for (let i = 0; i < 3; i++) parts.push({ geometry: sphere(5), colour: '#ffd36a', at: [0.16, 0.12 - i * 0.12, 0.085], scale: [0.018, 0.018, 0.018] })
+  return paintedGeometry(parts)
 }
 
 /** The shepherd's crook, held at the grip (y = 0): the staff runs down to the ground and up to the hook (+x). */
 export function crookGeometry(): BufferGeometry {
   return paintedGeometry([
-    { geometry: new CylinderGeometry(0.028, 0.032, 1.95, 8), colour: PALETTE.staff, at: [0, 0.12, 0] },
+    { geometry: new CylinderGeometry(0.03, 0.034, 1.95, 8), colour: PALETTE.staff, at: [0, 0.12, 0] },
+    // Carved rings on the staff.
+    { geometry: new TorusGeometry(0.036, 0.012, 5, 12), colour: '#6e4524', at: [0, 0.55, 0], rotate: [Math.PI / 2, 0, 0] },
+    { geometry: new TorusGeometry(0.036, 0.012, 5, 12), colour: '#6e4524', at: [0, 0.68, 0], rotate: [Math.PI / 2, 0, 0] },
     { geometry: new TorusGeometry(0.11, 0.028, 6, 16, Math.PI * 1.25), colour: PALETTE.staff, at: [0.11, 1.09, 0], rotate: [0, 0, -0.1] },
   ])
+}
+
+/** Look pass: a lupin spike, purple florets tapering up a stem (tinted per instance: purple, violet, pink). */
+export function lupinGeometry(): BufferGeometry {
+  const parts: PaintedPart[] = [
+    { geometry: new CylinderGeometry(0.02, 0.025, 0.9, 4, 1, true), colour: '#4f7f33', at: [0, 0.45, 0] },
+    { geometry: new ConeGeometry(0.2, 0.08, 5), colour: '#5f9a3c', at: [0, 0.12, 0], rotate: [Math.PI, 0, 0] },
+  ]
+  for (let i = 0; i < 6; i++) {
+    const r = 0.085 - i * 0.011
+    parts.push({ geometry: sphere(5), colour: i % 2 ? '#ffffff' : '#e9ddff', at: [0, 0.48 + i * 0.09, 0], scale: [r, 0.06, r] })
+  }
+  return paintedGeometry(parts)
+}
+
+/** Look pass: three daisies on short stems (tinted per instance: white daisies or yellow buttercups). */
+export function daisyGeometry(): BufferGeometry {
+  const parts: PaintedPart[] = []
+  const heads = [[0, 0, 0.34], [0.14, 0.08, 0.26], [-0.1, 0.12, 0.22]] as const
+  for (const [x, z, h] of heads) {
+    parts.push({ geometry: new CylinderGeometry(0.012, 0.016, h, 3, 1, true), colour: '#5b8f3a', at: [x, h / 2, z] })
+    parts.push({ geometry: new CylinderGeometry(0.085, 0.07, 0.02, 9, 1), colour: '#ffffff', at: [x, h, z] })
+    parts.push({ geometry: sphere(4), colour: '#f2b21e', at: [x, h + 0.02, z], scale: [0.034, 0.02, 0.034] })
+  }
+  return paintedGeometry(parts)
 }

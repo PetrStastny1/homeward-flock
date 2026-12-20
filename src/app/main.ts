@@ -9,12 +9,14 @@ import { LEVELS, levelById } from '../content/levels.ts'
 import { Sound } from '../game/feedback/audio.ts'
 import { freshSave, loadSave, writeSave, type CameraZoom, type Saved } from '../game/storage/save.ts'
 import { restoreDay, snapshotDay } from '../game/logic/snapshot.ts'
+import { knobOffset, padDir, stickDir } from '../game/logic/stick.ts'
+import { findPath } from '../game/logic/path.ts'
 import type { Pasture } from '../game/render3d/pasture.ts'
 import { SHEPHERD_SCALE, WOLF_SCALE } from '../game/render3d/scale.ts'
 import { Hud } from '../ui/hud.ts'
 import { confirmScreen, noWebglScreen, pauseScreen, settingsScreen, titleScreen } from '../ui/screens.ts'
-import { dayCard, levelResults, mapScreen, salasScreen } from '../ui/levels-ui.ts'
-import { currentLocale, detectLocale, setLocale, t } from '../i18n/i18n.ts'
+import { BUILDING_ICON, dayCard, levelResults, mapScreen, salasScreen, toast } from '../ui/levels-ui.ts'
+import { currentLocale, detectLocale, setLocale, t, type TextKey } from '../i18n/i18n.ts'
 
 type Mode = 'title' | 'map' | 'card' | 'day' | 'paused' | 'ending' | 'results' | 'shop' | 'settings'
 
@@ -76,6 +78,8 @@ interface Finger {
   startX: number
   startY: number
   downAt: number
+  /** A finger or pen (the joystick is for touch; a mouse keeps tap-to-move). */
+  touch: boolean
 }
 const fingers = new Map<number, Finger>()
 const keys = new Set<string>()
@@ -118,6 +122,47 @@ function steerTarget(): { x: number; y: number } | null {
   return pasture.toWorld(f.x, f.y, innerWidth, innerHeight)
 }
 
+/**
+ * Look pass: the joystick scheme. A finger that drags (or holds) anywhere on the grass becomes a floating stick
+ * centred where it landed; a quick tap still taps (a wolf: pursuit, the shepherd: select, the ground: walk there).
+ */
+const coarsePointer = matchMedia('(pointer: coarse)')
+function joystickOn(): boolean {
+  return saved.settings.controls === 'joystick'
+}
+function stickFinger(): Finger | null {
+  if (steering === null || !joystickOn()) return null
+  const f = fingers.get(steering)
+  return f && f.touch ? f : null
+}
+function drawStick(): void {
+  const f = stickFinger()
+  hud?.stick(f ? { x: f.startX, y: f.startY } : null, f ? knobOffset(f.x - f.startX, f.y - f.startY) : undefined)
+}
+function releaseStick(): void {
+  hud?.stick(null)
+}
+
+/** The first connected gamepad: left stick walks, A whistles, B or Y sends him home, Start pauses. */
+const padWas = new Set<number>()
+let padMove: { x: number; y: number } | null = null
+function pollPad(): void {
+  padMove = null
+  const pad = navigator.getGamepads?.().find((p) => p?.connected)
+  if (!pad) return
+  padMove = padDir(pad.axes[0] ?? 0, pad.axes[1] ?? 0)
+  const pressed = (i: number) => {
+    const down = !!pad.buttons[i]?.pressed
+    const edge = down && !padWas.has(i)
+    if (down) padWas.add(i)
+    else padWas.delete(i)
+    return edge
+  }
+  if (pressed(0)) pendingWhistle = true
+  if (pressed(1) || pressed(3)) pendingHome = true
+  if (pressed(9)) pause()
+}
+
 function keyDir(): { x: number; y: number } | null {
   const x = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0)
   const y = (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0) - (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0)
@@ -126,7 +171,9 @@ function keyDir(): { x: number; y: number } | null {
 
 /** Input for the next logic steps; one-shot actions go to the first step only. */
 function currentInput(): DayInput {
-  const input: DayInput = { target: steerTarget(), dir: keyDir(), whistle: pendingWhistle, sendDog: null, goto: pendingGoto, chase: pendingChase, home: pendingHome }
+  const thumb = stickFinger()
+  const dir = keyDir() ?? (thumb ? stickDir(thumb.x - thumb.startX, thumb.y - thumb.startY) : null) ?? padMove
+  const input: DayInput = { target: thumb ? null : steerTarget(), dir, whistle: pendingWhistle, sendDog: null, goto: pendingGoto, chase: pendingChase, home: pendingHome }
   pendingHome = false
   pendingWhistle = false
   pendingGoto = null
@@ -189,7 +236,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (mode !== 'day') return
   e.preventDefault()
   canvas.setPointerCapture(e.pointerId)
-  fingers.set(e.pointerId, { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, downAt: performance.now() })
+  fingers.set(e.pointerId, { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, downAt: performance.now(), touch: e.pointerType !== 'mouse' })
   if (fingers.size === 2) {
     pinch = { distance: fingerSpread(), zoom: userZoom }
     steering = null
@@ -290,6 +337,7 @@ addEventListener('blur', () => {
   pinchedFingers.clear()
   pinch = null
   steering = null
+  releaseStick()
   if (mode === 'day') pause()
 })
 document.addEventListener('visibilitychange', () => {
@@ -381,7 +429,7 @@ function openMap(): void {
   hudRoot.hidden = true
   hud = null
   if (day.level || !day.started) day = createAttract()
-  show(mapScreen(LEVELS, saved.progress, { open: openCard, salas: () => openSalas(openMap), back: goTitle }))
+  show(mapScreen(LEVELS, saved.progress, { open: openCard, salas: () => openSalas(openMap), back: goTitle, scroll: (along) => (mapAlong = along) }))
 }
 
 /** The day card: the goal, the event, the wolves, the star rules, the gift. */
@@ -411,7 +459,7 @@ function openSettings(back: () => void): void {
   }
   show(
     settingsScreen(
-      { sfx: saved.settings.sfx, music: saved.settings.music, zoom: saved.settings.zoom, reduceMotion: reduceMotion(), autoDefend: saved.settings.autoDefend, locale: currentLocale() },
+      { controls: saved.settings.controls, sfx: saved.settings.sfx, music: saved.settings.music, zoom: saved.settings.zoom, reduceMotion: reduceMotion(), autoDefend: saved.settings.autoDefend, locale: currentLocale() },
       {
         sfx: (v) => {
           sound.unlock()
@@ -427,6 +475,10 @@ function openSettings(back: () => void): void {
           setZoom(ZOOM_PRESETS[z])
         },
         reduceMotion: (on) => update({ reduceMotion: on }),
+        controls: (c) => {
+          update({ controls: c })
+          applyControls()
+        },
         autoDefend: (on) => {
           update({ autoDefend: on })
           day.assist = on
@@ -448,6 +500,12 @@ function openSettings(back: () => void): void {
   )
 }
 
+/** The joystick shows (and Home moves right) only on a touch screen; keys and a gamepad work in both schemes. */
+function applyControls(): void {
+  releaseStick()
+  hud?.setJoystick(joystickOn() && coarsePointer.matches)
+}
+
 /** Starts a level from morning, or resumes a restored one. */
 function startLevel(id: number, resumed?: DayState): void {
   sound.unlock()
@@ -467,7 +525,8 @@ function startLevel(id: number, resumed?: DayState): void {
   fingers.clear()
   steering = null
   selected = false
-  hud = new Hud(hudRoot, !matchMedia('(pointer: coarse)').matches)
+  hud = new Hud(hudRoot, !coarsePointer.matches)
+  applyControls()
   hud.whistle.addEventListener('pointerdown', (e) => {
     e.stopPropagation()
     sound.unlock()
@@ -592,6 +651,10 @@ function openSalas(back: () => void): void {
         sound.coin()
         pasture?.celebrate(o.kind === 'building' ? o.id : null)
         openSalas(back)
+        if (o.kind === 'building') {
+          toast(BUILDING_ICON[o.id], `${t(`building.${o.id}` as TextKey)} ${'I'.repeat(o.tier)}`, t('built'), true)
+          screen.querySelector(`[data-testid="building-${o.id}"]`)?.classList.add('just-built')
+        } else toast('gift', t(`cosmetic.${o.id}` as TextKey), t('bought'), true)
       },
       wear: (id: CosmeticId) => {
         const p = saved.progress
@@ -717,26 +780,55 @@ function resize(): void {
   pasture.setSize(innerWidth, innerHeight, ratio)
 }
 
-/** Render resolution steps down when frames run long (slow phones) and never back up in a session. */
-const RESOLUTION_STEPS = [1, 0.8, 0.65, 0.5]
-let resolutionStep = 0
-let resolutionScale = 1
+/**
+ * Look pass, adaptive quality: start at full quality and step down while frames cannot hold ~55 fps, one rung at a
+ * time: resolution, then the shadow map, then the grading pass (canvas filter and the blurred card backdrop), then
+ * the wildflowers and a lower resolution. Never back up in a session; the rung reached is saved for the next one.
+ */
+const QUALITY = [
+  { resolution: 1, shadows: true, post: true, vegetation: 1 },
+  { resolution: 0.8, shadows: true, post: true, vegetation: 1 },
+  { resolution: 0.8, shadows: false, post: true, vegetation: 1 },
+  { resolution: 0.8, shadows: false, post: false, vegetation: 0.7 },
+  { resolution: 0.65, shadows: false, post: false, vegetation: 0.4 },
+] as const
+let qualityStep = Math.min(QUALITY.length - 1, saved.settings.quality ?? 0)
+let resolutionScale: number = QUALITY[qualityStep].resolution
 let slowAverage = 1 / 60
 let sampled = 0
-function adaptResolution(realDt: number): void {
-  if (resolutionStep >= RESOLUTION_STEPS.length - 1) return
+function applyQuality(): void {
+  const q = QUALITY[qualityStep]
+  resolutionScale = q.resolution
+  document.documentElement.classList.toggle('graded', q.post)
+  document.documentElement.classList.toggle('low-quality', !q.post)
+  pasture?.setQuality(q.shadows, q.vegetation)
+  resize()
+}
+/** A capture tool fixed the rung (?test only): measure it as it is. */
+let qualityPinned = false
+function adaptQuality(realDt: number): void {
+  if (qualityPinned || qualityStep >= QUALITY.length - 1) return
   slowAverage = slowAverage * 0.97 + realDt * 0.03
-  if (++sampled > 90 && slowAverage > 1 / 50) {
+  // Very slow frames step down sooner (a few dozen frames), slightly slow ones after ~1.5 s.
+  sampled++
+  if ((sampled > 90 && slowAverage > 1 / 54) || (sampled > 24 && slowAverage > 1 / 30)) {
     sampled = 0
     slowAverage = 1 / 60
-    resolutionStep++
-    resolutionScale = RESOLUTION_STEPS[resolutionStep]
-    resize()
+    qualityStep++
+    saved = { ...saved, settings: { ...saved.settings, quality: qualityStep } }
+    persist()
+    applyQuality()
   }
 }
 
 /** Camera tilt while playing (radians from straight down): steeper than v3, so the way ahead and the meadows show. */
-const PLAY_PITCH = 0.82
+const PLAY_PITCH = 1.17
+/** Look pass: behind and above the shepherd, the pasture reaching to the hills (Petr's reference); closer than v4. */
+const PLAY_DISTANCE = 0.8
+/** The map looks down on the valley more steeply, like a painted map. */
+const MAP_PITCH = 0.78
+/** How far up the trail the map is scrolled (0 … 1). */
+let mapAlong = 0
 /** Extra zoom-out while a wolf is framed in, eased. */
 let frameZoom = 1
 
@@ -759,23 +851,25 @@ function cameraGoal(portrait: boolean): { x: number; y: number; zoom: number } {
   if (mode === 'title') return { x: day.flock.x, y: day.flock.y - 4, zoom: 1 }
   if (mode === 'ending' || mode === 'results') return { x: day.valley.home.x, y: day.valley.home.y - 10, zoom: 1 }
   // The salaš: the pen and the buildings beside it, with the meadows and the wood behind (the critic's rule).
-  if (mode === 'shop') return { x: day.valley.home.x + 6, y: day.valley.home.y + 36, zoom: 2.2 }
-  if (mode === 'map' || mode === 'card') return { x: day.flock.x, y: day.flock.y - 4, zoom: 1 }
+  if (mode === 'shop') return { x: day.valley.home.x + 4, y: day.valley.home.y - 40, zoom: 1 }
+  // The map: the valley seen from high above, panning from the salaš up to the high pasture with the trail.
+  if (mode === 'map') return { x: day.valley.width / 2, y: day.valley.home.y - 40 - mapAlong * (day.valley.home.y - 70), zoom: 3.4 }
+  if (mode === 'card') return { x: day.flock.x, y: day.flock.y - 4, zoom: 1 }
   const sh = day.shepherd
   const flock = day.flock.out > 0 ? day.flock : sh
   // The shepherd sits a little below the middle, so more of the way ahead shows.
-  const ahead = portrait ? 4 : 2.5
+  const ahead = portrait ? 9 : 5
   const base = { x: sh.x + (flock.x - sh.x) * 0.35, y: sh.y + (flock.y - sh.y) * 0.35 - ahead }
   const threat = nearestThreat()
   if (!threat) return { ...base, zoom: 1 }
   // Zoom out just enough that shepherd, flock and wolf fit (up to 1.6×), and lead towards the wolf only as far as
   // keeps the shepherd and the whole flock on screen.
-  const fits = portrait ? 14 : 24
+  const fits = (portrait ? 14 : 24) * PLAY_DISTANCE
   const own = Math.max(Math.hypot(sh.x - base.x, sh.y - base.y), Math.hypot(flock.x - base.x, flock.y - base.y) + day.flock.spread) + 3
   const tx = threat.x - base.x
   const ty = threat.y - base.y
   const gap = Math.hypot(tx, ty) || 1
-  const zoom = Math.min(1.6, Math.max(1, (gap / 2 + own) / fits))
+  const zoom = Math.min(2.2, Math.max(1, (gap / 2 + own) / fits))
   const lead = Math.min(gap / 2, Math.max(0, fits * zoom - own))
   return { x: base.x + (tx / gap) * lead, y: base.y + (ty / gap) * lead, zoom }
 }
@@ -784,7 +878,7 @@ function frame(now: number): void {
   const began = performance.now()
   const realDt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : STEP
   lastFrame = now
-  if (!manualClock && (mode === 'day' || mode === 'title')) adaptResolution(realDt)
+  if (!manualClock && (mode === 'day' || mode === 'title')) adaptQuality(realDt)
 
   const logicStart = performance.now()
   const stepsBefore = Math.round(day.time * 60)
@@ -794,6 +888,8 @@ function frame(now: number): void {
     advance(day, realDt, (s) => (Math.floor(lastFrame / 6000) % 3 === 0 ? thumbInput(attractBot, s) : NO_INPUT))
   } else if (mode === 'day') {
     promoteHolds()
+    pollPad()
+    drawStick()
     react(advance(day, realDt, currentInput))
     if (day.result) {
       mode = 'ending'
@@ -820,8 +916,9 @@ function frame(now: number): void {
   if (pasture) {
     pasture.selected = selected && mode === 'day'
     if (!pasture.selected) pasture.hover = null
-    const backdrop = mode === 'title' || mode === 'map' || mode === 'card'
-    pasture.aim(view, portrait, (backdrop ? 0.85 : mode === 'shop' ? 2.2 : userZoom * frameZoom) * captureZoom, backdrop ? 1.12 : mode === 'shop' ? 0.85 : PLAY_PITCH)
+    const backdrop = mode === 'title' || mode === 'card'
+    const zoom = mode === 'map' ? goal.zoom : backdrop ? 0.85 : mode === 'shop' ? 1.45 : userZoom * frameZoom * PLAY_DISTANCE
+    pasture.aim(view, portrait, zoom * captureZoom, mode === 'map' ? MAP_PITCH : backdrop ? 1.12 : mode === 'shop' ? 1.0 : PLAY_PITCH, mode === 'shop' ? Math.PI : 0)
     const renderStart = performance.now()
     pasture.render(day, now / 1000, reduceMotion())
     const hudStart = performance.now()
@@ -852,7 +949,11 @@ async function boot(): Promise<void> {
     return
   }
   pasture = new module.Pasture(canvas, manualClock)
-  resize()
+  // Phones (iOS Safari's memory especially): a smaller shadow map.
+  if (coarsePointer.matches) pasture.shadowMapSize(1024)
+  // No GPU (a software rasteriser): start on the lowest rung instead of measuring down to it.
+  if (saved.settings.quality === null && pasture.softwareRenderer()) qualityStep = QUALITY.length - 1
+  applyQuality()
   // The animated glTF characters stream in after the first frame; the procedural figures stand in until then.
   if (!params.has('procedural'))
     module
@@ -870,6 +971,13 @@ async function boot(): Promise<void> {
         frameCost,
         resetCost: () => Object.assign(frameCost, { ms: 0, frames: 0, logicMs: 0, steps: 0, renderMs: 0, drawMs: 0, hudMs: 0 }),
         info: () => pasture!.renderer.info.render,
+        /** The adaptive quality rung (0 = full) and a way to force one (perf captures). */
+        quality: () => qualityStep,
+        setQuality: (step: number) => {
+          qualityPinned = true
+          qualityStep = Math.max(0, Math.min(QUALITY.length - 1, step))
+          applyQuality()
+        },
         toScreen: (x: number, y: number, lift = 0) => pasture!.toScreen(x, y, innerWidth, innerHeight, lift),
         selected: () => selected,
         /** Feeds one input to the next step, as a tap would (captures driven by the level bot). */
@@ -879,6 +987,17 @@ async function boot(): Promise<void> {
           if (i.home) pendingHome = true
           if (i.whistle) pendingWhistle = true
         },
+        /** The control scheme, as the Settings sheet sets it (bots and captures). */
+        setControls: (c: 'joystick' | 'tap') => {
+          saved = { ...saved, settings: { ...saved.settings, controls: c } }
+          persist()
+          applyControls()
+        },
+        /** The walkable path from the shepherd to a spot (the joystick bot steers along it, as a player would). */
+        pathTo: (goal: { x: number; y: number }) => findPath(day.valley, day.shepherd, goal),
+        /** Shows the lost-lamb banner (captures of the event look). */
+        hudEvent: () => hud?.event('lamb', t('lostLamb')),
+        quitToTitle: () => goTitle(),
         /** Straight into a level's day (tests and captures). */
         startLevel: (id: number) => startLevel(id),
         openCard: (id: number) => openCard(id),
