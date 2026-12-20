@@ -258,6 +258,7 @@ export class ModelCanine implements CanineFigure {
 export class ModelShepherd implements ShepherdFigure {
   readonly root: Group
   private readonly animator: Animator
+  private readonly headBone: Object3D | null
 
   constructor(gltf: GLTF, materials: Map<string, Material> | Material, props: { hat: Material; crook: Material; vest?: Material }) {
     const { root, model, mixer } = instance(gltf, materials, 1.75, 'height', new Vector3(0, 0, 1))
@@ -289,6 +290,11 @@ export class ModelShepherd implements ShepherdFigure {
       root.add(vest)
       torso.attach(vest)
     }
+    this.headBone = head ?? null
+    // painted: the reference's shepherd is a chunky little figure: a touch broader and shorter, a bigger head
+    // (set each frame in pose(), after the clip).
+    const holder = root.children[0]
+    holder.scale.multiply(new Vector3(1.14, 0.95, 1.14))
     if (palm) {
       const crook = new Mesh(crookGeometry(), props.crook)
       const grip = palm.getWorldPosition(new Vector3())
@@ -307,6 +313,7 @@ export class ModelShepherd implements ShepherdFigure {
     else if (speed < 5.2) this.animator.play('walk', Math.min(1.8, Math.max(0.6, speed / (1.7 * this.root.scale.x))))
     else this.animator.play('run', Math.min(1.6, Math.max(0.8, speed / (4.6 * this.root.scale.x))))
     this.animator.update(reduceMotion ? dt * 0.5 : dt)
+    this.headBone?.scale.setScalar(1.04)
   }
 }
 
@@ -325,7 +332,7 @@ export class CharacterFactory {
   constructor(models: CharacterModels, wolfRim: { colour: string; strength: number; power: number }) {
     this.models = models
     // Darker grey coat, pale belly and muzzle, glowing amber eyes; thin red rim marks the enemy.
-    this.wolfMaterials = toonMaterials(models.wolf, { Main: { colour: '#5d636e' }, Main_Light: { colour: '#d9d4c8' }, Nose: { colour: '#1a1718' }, Eyes_Black: { colour: '#ffcf3a', glow: true } }, wolfRim.colour, wolfRim.strength, wolfRim.power)
+    this.wolfMaterials = toonMaterials(models.wolf, { Main: { colour: '#4a4f5c' }, Main_Light: { colour: '#cfc8ba' }, Nose: { colour: '#1a1718' }, Eyes_Black: { colour: '#ffcf3a', glow: true } }, wolfRim.colour, wolfRim.strength, wolfRim.power)
     // A black-and-white sheepdog: different coat, curled tail carried high, smaller, warm rim.
     this.dogMaterials = toonMaterials(models.dog, { Main: { colour: '#22201f' }, Main_Light: { colour: '#f6f1e7' } }, '#fff1d6', 0.3, 2.4)
     // Valašský shepherd: linen shirt, brown trousers, warm skin.

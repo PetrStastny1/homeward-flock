@@ -70,7 +70,7 @@
   --card-edge: inset 0 0 0 2px rgba(217, 199, 161, 0.9);
   --scrim: rgba(36, 30, 22, 0.32);
   --backdrop-blur: 7px;
-  --grade: saturate(1.2) contrast(1.06) brightness(1.03);
+  --grade: saturate(1.06) contrast(1.07) brightness(1.02);
 
   --font: 'Baloo 2', ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif;
   --weight-body: 600;

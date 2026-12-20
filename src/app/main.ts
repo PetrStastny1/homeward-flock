@@ -783,8 +783,10 @@ function resize(): void {
 
 /**
  * Look pass, adaptive quality: start at full quality and step down while frames cannot hold ~55 fps, one rung at a
- * time: resolution, then the shadow map, then the grading pass (canvas filter and the blurred card backdrop), then
- * the wildflowers and a lower resolution. Never back up in a session; the rung reached is saved for the next one.
+ * time: resolution, then (look2: the shadow map; painted: no shadow map any more, the rung only softens the contact
+ * shadows), then the grading pass (canvas filter and the blurred card backdrop), then the flora and a lower
+ * resolution (painted: the lowest rung also draws the ground from one sample). Never back up in a session; the rung
+ * reached is saved for the next one.
  */
 const QUALITY = [
   { resolution: 1, shadows: true, post: true, vegetation: 1 },
@@ -825,7 +827,7 @@ function adaptQuality(realDt: number): void {
 /** Camera tilt while playing (radians from straight down): steeper than v3, so the way ahead and the meadows show. */
 const PLAY_PITCH = 1.22
 /** Look pass: behind and above the shepherd, the pasture reaching to the hills (Petr's reference); closer than v4. */
-const PLAY_DISTANCE = 1.0
+const PLAY_DISTANCE = 1.15
 /** The map looks down on the valley more steeply, like a painted map. */
 const MAP_PITCH = 0.78
 /** How far up the trail the map is scrolled (0 … 1). */
@@ -859,7 +861,8 @@ function cameraGoal(portrait: boolean): { x: number; y: number; zoom: number } {
   const sh = day.shepherd
   const flock = day.flock.out > 0 ? day.flock : sh
   // The shepherd sits a little below the middle, so more of the way ahead shows.
-  const ahead = portrait ? 9 : 5
+  // painted: further ahead, so the shepherd stands in the lower half as in Petr's reference.
+  const ahead = portrait ? 15 : 7
   const base = { x: sh.x + (flock.x - sh.x) * 0.35, y: sh.y + (flock.y - sh.y) * 0.35 - ahead }
   const threat = nearestThreat()
   if (!threat) return { ...base, zoom: 1 }

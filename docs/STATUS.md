@@ -1,11 +1,67 @@
 # Status: Homeward Flock
 
-Updated 2026-12-20 (look2 on branch `look2`, from `look` 27823be; the look pass on branch `look`; before it v1 phase 1 on branch `v1`, from `prototype-v2` c20e44e: levels, the salaš, events; after Petr played v6).
+Updated 2026-12-20 (painted on branch `painted`, from `look2` 0b6f2b1; look2 on branch `look2`, from `look` 27823be; the look pass on branch `look`; before it v1 phase 1 on branch `v1`, from `prototype-v2` c20e44e: levels, the salaš, events; after Petr played v6).
 
 - **Goal now:** v1 per the plan /home/claude/research/pastyr-postup.md. Phase 1 (this branch) = chapter 1 "Jaro pod salaší" playable end to end; Petr plays it before phase 2.
 - **Repo:** https://github.com/PetrStastny1/homeward-flock. Work on `v1`; `main` and `gh-pages` are untouched (the coordinator deploys `dist/`).
 - **Run:** `npm run dev`, then open the printed URL. `?lang=cs|en`, `?sheep=40` (flock size override), `?test` (hooks for tools), `?manual` (stepped clock for captures), `?procedural` (skip the glTF characters).
 - **Levels:** `npm run levels [runs]` rebuilds `src/content/levels.json` from `src/game/logic/campaign.ts` and the bots (about 20 min with 10 runs on 2 cores); `LEVELS=3,5 node tools/levels.ts 4` checks some levels without writing. `npm run economy [careful|human|naive] [campaigns]` plays the chapter in order with purchases.
+
+## painted (branch `painted`, from `look2`; local only, no push, no deploy)
+
+Petr wants the pasture to look like his painted reference (`docs/design/reference/petr-pasture.png`); the low-poly
+toon world could not get there, so the pasture **rendering** was reworked into a painted 2.5D look (Hay Day style).
+Logic, input, HUD, levels, salaš: untouched (no file under `src/game/logic/` changed).
+
+- **Cards.** The owner's painted sprites (`npm run assets`: sliced, defringed, trimmed, packed into one 2048² atlas;
+  `src/game/render3d/atlas.json`) stand as camera-facing cards with a fixed yaw, leaned 55 % towards the camera
+  (`src/game/render3d/paint.ts`). All static scenery (forest wall round the valley, groves, field rocks with the
+  tourist mark, the far cabin and the salaš cabin, stream stones) is **one** blended instanced draw sorted far-to-near
+  once (the play camera never turns); the flora (≈11 400 lupins, daisies, buttercups, clover, mixed clumps, tufts,
+  ferns) is one cut-out draw thinned evenly by the quality rung; their soft contact shadows one more. A tree in front
+  of the shepherd or the flock goes see-through and drops behind them in depth. The bridges are the painted bridge
+  lying on the ground, stretched for the camera's elevation.
+- **Ground.** One plane: the painted meadow tile (its own little flowers painted out) at two scales and turns,
+  blended by noise, pulled to the reference's olive-golden green (measured), sunlit swathes and cool hollows; the
+  grass texture tints it per tile (meadow kind, forest floor) and grazed turf goes straw with flattened strokes
+  (`painted-shots.ts` `ONLY=grazed` checks it); a detail mask paints the pen, the cabbage soil, wet banks and a dirt
+  trail from the gate over the east bridge to the far cabin. The stream is a painted strip (deep and shallow blues,
+  white ripple strokes, sun glints, foam rim). The good meadows' flowers shrink as the tile is grazed.
+- **Backdrop.** The painted Beskydy band keeps a fixed distance ahead of the camera with its eye line on the
+  horizon (drawn first, like a sky), a haze at its foot; a warm sun glow over the top left (one screen quad).
+- **Figures** (still 3D): a soft linear toon ramp instead of hard bands, cool sky light, warm key from the left and a
+  little behind the camera; cream fleece with deeper curls, wider sheep on shorter legs with bigger black heads; the
+  shepherd chunkier (broader, shorter, a slightly bigger head) in the reference costume (black hat with the orange band
+  and feather, red vest, white shirt, brown trousers, staff); the wolf darker with a stronger red ring and glow;
+  contact blobs offset down-right. The halo, the x-ray silhouette and the see-through sheep stay.
+- **Scale and camera** (visual only): sheep 1.5, shepherd 3.5, dog 2.3, wolf 2.9; the play camera 15 % farther and
+  15 m ahead of the shepherd in portrait, so he stands in the lower half; the wolf zoom-out (up to 1.6×) as before.
+- **Download.** `public/art/paint/`: atlas 258 kB first, 676 kB full; meadow tile 40 / 131 kB; hills 29 / 93 kB; the
+  full size swaps in 2–3 s after start. The look2 Poly Haven bark, pebbles and boulder (and `tools/boulder.ts`) are gone.
+- **Budget** (`ONLY=budget node tools/capture/painted-shots.ts`, level 20, 26 sheep, three wolves out, 390×844 at
+  DPR 2, `drawBreakdown()`): rung 0 **69 draw calls, 181 k triangles** (look2: 124 / 826 k); rung 2 69 / 181 k; rung 4 65 / 181 k (the flora is still submitted there but collapses in the vertex shader). The sheep are 106 k of it; the 2 300 scenery cards 9 k, the 11 400 flora cards 46 k. Not measured: fps on a real phone.
+- **Thumb bot** (production build of the final code, 390×844, real touch input, careful level bot, nothing bought,
+  stepped clock 10 fps, rung 4), batch `LEVELS=1,10,20`:
+
+  | Run | Level 1 | Level 10 | Level 20 (finale) |
+  |---|---|---|---|
+  | Tap | 12/12, 7.4 wool, ★★★ | 20/20, goal met, ★★ | 26/26, goal met, ★★★ |
+  | Joystick | 12/12, 7.6 wool, ★★★ | 20/20, goal met, ★★ | 26/26, goal met, ★★★ |
+
+  An earlier build of this branch (shepherd 3.9, before the last render-only tweaks) gave the same picture: tap 12/12
+  ★★★, 19/20 ★, 26/26 ★★★; joystick 12/12 ★★★, 20/20 ★★, 26/26 ★★★.
+- **Checks:** lint, typecheck, `npm test` (66), build, e2e with `E2E_PORT=48917` 10/10.
+- **Captures:** /mnt/user-data/outputs/homeward-painted-1..3.jpg (mid-day, a wolf attack with the pursuit,
+  evening going home), homeward-painted-vs-ref.jpg (Petr's reference beside the same framing), homeward-painted.mp4
+  (~20 s, stepped clock). Tools: `tools/capture/painted-shots.ts`, `painted-compare.py`, `painted-video.ts`.
+
+Honest gaps against the reference: the sheep and the shepherd are still simple 3D figures among painted art (the
+reference's sheep have finer curls and a softer, rounder read; the shepherd is a recoloured stock model); the sky
+band is hazier than the reference's crisp blue sky and snowy peaks; the reference's foreground is denser (a big tree
+on the left edge, a spruce on the right, rocks and flower beds): our forest edge only frames the shot near the valley
+sides; the stream has fewer stones and less white water; the cards are flat, so a tree seen from far off to one side
+does not turn; the salaš buildings by the pen and the cabbage field and fences are still the low-poly models; not
+measured on a real phone.
 
 ## look2 (branch `look2`, from `look`; local only, no push, no deploy)
 

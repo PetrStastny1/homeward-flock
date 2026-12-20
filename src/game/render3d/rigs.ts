@@ -1,4 +1,4 @@
-import { Color, DataTexture, Vector3, DoubleSide, Group, Mesh, MeshToonMaterial, NearestFilter, RedFormat, type BufferGeometry, type Material, type Object3D } from 'three'
+import { Color, DataTexture, Vector3, DoubleSide, Group, LinearFilter, Mesh, MeshToonMaterial, RedFormat, type BufferGeometry, type Material, type Object3D } from 'three'
 import { collieParts, shepherdParts, wolfEyeGeometry, wolfParts, type CanineParts } from './models.ts'
 
 /**
@@ -9,12 +9,15 @@ import { collieParts, shepherdParts, wolfEyeGeometry, wolfParts, type CaninePart
 
 let gradient: DataTexture | null = null
 
-/** Four soft light bands: the stylised casual-3D shading, without going flat or cartoon-hard. */
+/**
+ * painted: a soft painterly ramp (linear between five steps, a long gentle shoulder) instead of hard toon bands,
+ * so the figures sit in the painted art; the cool shade comes from the sky light, the warm key from the sun.
+ */
 function toonGradient(): DataTexture {
   if (gradient) return gradient
-  gradient = new DataTexture(new Uint8Array([120, 175, 220, 255]), 4, 1, RedFormat)
-  gradient.minFilter = NearestFilter
-  gradient.magFilter = NearestFilter
+  gradient = new DataTexture(new Uint8Array([118, 150, 190, 228, 250, 255]), 6, 1, RedFormat)
+  gradient.minFilter = LinearFilter
+  gradient.magFilter = LinearFilter
   gradient.generateMipmaps = false
   gradient.needsUpdate = true
   return gradient
