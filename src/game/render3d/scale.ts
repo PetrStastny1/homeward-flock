@@ -5,7 +5,8 @@
  * painted: proportions measured against Petr's reference (the shepherd about 2.3 sheep lengths tall, the wolves
  * clearly bigger than a sheep); the camera sits 15 % farther back.
  */
-export const SHEEP_SCALE = 1.5
+/** Petr (Dec 2026): the sheep looked tiny beside the shepherd; one third larger. */
+export const SHEEP_SCALE = 2
 /** v1: taller again, so he stands head and shoulders above the flock (Petr: "pastýř mezi ovcemi skoro není vidět"). */
 export const SHEPHERD_SCALE = 3.5
 export const DOG_SCALE = 2.3

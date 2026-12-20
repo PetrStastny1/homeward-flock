@@ -176,7 +176,6 @@ h2 { font-size: var(--text-xl); color: var(--ink-display); }
 .stick.on { opacity: 1; }
 .stick-knob { position: absolute; left: 50%; top: 50%; width: 62px; height: 62px; margin: -31px 0 0 -31px; border-radius: 50%; background: radial-gradient(circle at 45% 30%, var(--linen-hi), var(--linen) 60%, var(--linen-deep)); box-shadow: var(--card-edge), 0 4px 0 rgba(94, 66, 34, 0.35), 0 8px 14px rgba(30, 20, 10, 0.3); }
 .stick-knob::after { content: ''; position: absolute; inset: 19px; border-radius: 50%; background: radial-gradient(circle, var(--folk-red) 0 40%, transparent 42%); opacity: 0.8; }
-.stick.on ~ 
 /* Edge markers: wolves (a red wolf head) and home. */
 .marker { position: absolute; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; display: grid; place-items: center; box-shadow: var(--shadow); }
 .marker .icon { width: 34px; height: 34px; }
