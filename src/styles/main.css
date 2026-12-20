@@ -56,6 +56,7 @@ body { font-family: var(--font); color: var(--ink); -webkit-user-select: none; u
 .marker.wolf.counting.onscreen .countdown circle { stroke: var(--enemy-bright); }
 .marker.wolf.warning:not(.onscreen) { animation-duration: 0.3s; }
 .marker.wolf.herding { background: var(--danger); }
+.marker.wolf.chased:not(.onscreen) { outline: 4px dashed var(--linen); outline-offset: 4px; }
 .marker.wolf.herding.onscreen { background: transparent; border-color: var(--danger); border-width: 6px; }
 .marker.wolf .icon { width: 40px; height: 40px; }
 /* On screen the wolf itself is the tap target (the canvas hit test); the ring must not catch taps meant for the ground. */

@@ -1,6 +1,7 @@
-import { DOG_SCARE, DUSK_AT, WOODS, PRIZE_WOLF_AT, HERD_SECONDS, HOME_MEADOW_RADIUS, PEN, RESCUE_REACH, SHEPHERD_SCARE, WOLF_CATCH, WOLF_FLEE_SPEED, WOLF_LUNGE, WOLF_LUNGE_SPEED, WOLF_REST, WOLF_SPEED, WOLF_STAGGER, WOLF_WARNING, WOLF_APPROACH_SPEED, WOLF_CLOSE } from './config.ts'
+import { ASSIST_RANGE, DOG_SCARE, DUSK_AT, WOODS, PRIZE_WOLF_AT, HERD_SECONDS, HOME_MEADOW_RADIUS, PEN, RESCUE_REACH, SHEPHERD_SCARE, WOLF_CATCH, WOLF_FLEE_SPEED, WOLF_LUNGE, WOLF_LUNGE_SPEED, WOLF_REST, WOLF_SPEED, WOLF_STAGGER, WOLF_WARNING, WOLF_APPROACH_SPEED, WOLF_CLOSE } from './config.ts'
 import type { DayEvent, DayState, Wolf } from './day.ts'
 import { boltSheep } from './flock.ts'
+import { returnToFlock, startPursuit } from './pursuit.ts'
 import type { Vec } from './vec.ts'
 
 /** Wolves never come out of the forest below this line: the pen side of the valley is open pasture. */
@@ -97,6 +98,9 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
           boltSheep(prey, wolf.x, wolf.y, events)
           wolf.state = 'herding'
           wolf.timer = 0
+          // Assist: a sheep grabbed right next to the shepherd, and he goes after the wolf without being told.
+          const sh = state.shepherd
+          if (state.assist && sh.chase < 0 && Math.hypot(prey.x - sh.x, prey.y - sh.y) <= ASSIST_RANGE) startPursuit(state, wolf.id, true, events)
         }
         break
       }
@@ -112,7 +116,9 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
         const by = prey.bolt!.y - prey.y
         const bd = Math.hypot(bx, by) || 1
         moveWolf(wolf, prey.x - (bx / bd) * 2, prey.y - (by / bd) * 2, WOLF_SPEED, dt)
-        const shepherdReach = Math.min(Math.hypot(prey.x - state.shepherd.x, prey.y - state.shepherd.y), Math.hypot(wolf.x - state.shepherd.x, wolf.y - state.shepherd.y))
+        // A shepherd running after this very wolf goes for the wolf, not the sheep: the crook lands, then the sheep turns back.
+        const toWolf = Math.hypot(wolf.x - state.shepherd.x, wolf.y - state.shepherd.y)
+        const shepherdReach = state.shepherd.chase === wolf.id ? toWolf : Math.min(Math.hypot(prey.x - state.shepherd.x, prey.y - state.shepherd.y), toWolf)
         const dogReach = Math.min(...state.dogs.map((d) => Math.hypot(wolf.x - d.x, wolf.y - d.y)))
         if (wolf.timer > HERD_SECONDS) {
           // Too late: the sheep runs on into the dark wood and the wolf slinks off.
@@ -123,7 +129,7 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
           prey.bolt = null
           prey.following = true
           events.push({ type: 'rescued', sheep: prey.id })
-          if (shepherdReach < RESCUE_REACH && Math.hypot(wolf.x - state.shepherd.x, wolf.y - state.shepherd.y) < RESCUE_REACH) bonk(state, wolf, events)
+          if (shepherdReach < RESCUE_REACH && toWolf < RESCUE_REACH) bonk(state, wolf, events)
           else {
             wolf.state = 'fleeing'
             events.push({ type: 'wolfScared', wolf: wolf.id })
@@ -182,12 +188,9 @@ function bonk(state: DayState, wolf: Wolf, events: DayEvent[]): void {
   const sh = state.shepherd
   sh.swing = SWING_SECONDS
   sh.heading = Math.atan2(wolf.y - sh.y, wolf.x - sh.x)
-  if (sh.chase === wolf.id) {
-    sh.chase = -1
-    sh.dest = null
-    sh.path = []
-  }
   wolf.state = 'fleeing'
+  // The pursuit is over: he walks back to his sheep (decision log, v5).
+  if (sh.chase === wolf.id) returnToFlock(state)
   wolf.hit = HIT_SECONDS
   events.push({ type: 'bonk', wolf: wolf.id }, { type: 'wolfScared', wolf: wolf.id })
 }

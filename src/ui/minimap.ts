@@ -19,6 +19,9 @@ export class Minimap {
   big = false
   /** World point under a tap on the big map. */
   onPick: ((x: number, y: number) => void) | null = null
+  /** A tap on a wolf's head (small or big map): the shepherd goes after that wolf. */
+  onPickWolf: ((id: number) => void) | null = null
+  private state: DayState | null = null
 
   constructor() {
     this.root = document.createElement('button')
@@ -32,6 +35,17 @@ export class Minimap {
     this.root.addEventListener('pointerdown', (e) => e.stopPropagation())
     this.root.addEventListener('click', (e) => {
       e.stopPropagation()
+      const wolf = e.detail !== 0 ? this.wolfAt(e.clientX, e.clientY) : null
+      if (wolf !== null && this.onPickWolf) {
+        // A wolf head under the finger: go after it; the big map closes, the small one stays small.
+        this.onPickWolf(wolf)
+        if (this.big) {
+          this.big = false
+          this.root.classList.remove('big')
+          this.frame = 0
+        }
+        return
+      }
       if (this.big && this.drawnFor && this.onPick) {
         const box = this.canvas.getBoundingClientRect()
         const x = ((e.clientX - box.left) / box.width) * this.drawnFor.width
@@ -42,6 +56,29 @@ export class Minimap {
       this.root.classList.toggle('big', this.big)
       this.frame = 0
     })
+  }
+
+  /** The wolf whose head is under a tap at client (x, y), if one is coming or hunting. */
+  private wolfAt(clientX: number, clientY: number): number | null {
+    const state = this.state
+    if (!state) return null
+    const box = this.canvas.getBoundingClientRect()
+    if (!box.width || !box.height) return null
+    // A finger-sized reach, never less than a few metres on the big map.
+    const reach = Math.max(18, box.width * 0.04)
+    let best: number | null = null
+    let bestD = reach
+    for (const w of state.wolves) {
+      if (w.state !== 'warning' && w.state !== 'stalking' && w.state !== 'herding') continue
+      const px = box.left + (w.x / state.valley.width) * box.width
+      const py = box.top + (w.y / state.valley.length) * box.height
+      const d = Math.hypot(px - clientX, py - clientY)
+      if (d < bestD) {
+        bestD = d
+        best = w.id
+      }
+    }
+    return best
   }
 
   /** The static layer: grass quality, stream, rocks, pen. Built once per day. */
@@ -139,6 +176,7 @@ export class Minimap {
    * the player sees which part of the valley is on screen. `now` drives the warning pulse.
    */
   update(state: DayState, view: ({ x: number; y: number } | null)[], now: number, reduceMotion: boolean): void {
+    this.state = state
     // The small map redraws ten times a second; the big one every frame.
     if (!this.big && this.frame++ % 6 !== 0) return
     const valley = state.valley
@@ -196,8 +234,10 @@ export class Minimap {
     g.fill()
     g.stroke()
     if (sh.dest) {
-      g.strokeStyle = '#ffd23c'
-      g.lineWidth = unit * 0.8
+      // Gold to where he walks; red to the wolf he runs after.
+      const chasing = sh.chase >= 0
+      g.strokeStyle = chasing ? '#ff3b2a' : '#ffd23c'
+      g.lineWidth = unit * (chasing ? 1.1 : 0.8)
       g.setLineDash([unit * 2, unit * 2])
       g.beginPath()
       g.moveTo(sh.x * sx, sh.y * sy)

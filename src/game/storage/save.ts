@@ -15,6 +15,8 @@ export interface Settings {
   zoom: CameraZoom
   /** null follows the system setting. */
   reduceMotion: boolean | null
+  /** v5: the shepherd goes after a wolf that grabs a sheep next to him, without a tap. */
+  autoDefend: boolean
 }
 
 export interface Saved {
@@ -27,7 +29,7 @@ export interface Saved {
   dayInProgress: DaySnapshot | null
 }
 
-export const DEFAULT_SETTINGS: Settings = { sfx: 0.8, music: 0.5, zoom: 'normal', reduceMotion: null }
+export const DEFAULT_SETTINGS: Settings = { sfx: 0.8, music: 0.5, zoom: 'normal', reduceMotion: null, autoDefend: true }
 const FRESH: Saved = { progress: NEW_PROGRESS, sound: true, locale: null, settings: DEFAULT_SETTINGS, dayInProgress: null }
 
 const unit = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback)
@@ -38,6 +40,7 @@ function readSettings(s: Partial<Settings> | undefined, sound: boolean): Setting
     music: unit(s?.music, sound ? DEFAULT_SETTINGS.music : 0),
     zoom: s?.zoom === 'near' || s?.zoom === 'far' ? s.zoom : 'normal',
     reduceMotion: typeof s?.reduceMotion === 'boolean' ? s.reduceMotion : null,
+    autoDefend: s?.autoDefend !== false,
   }
 }
 

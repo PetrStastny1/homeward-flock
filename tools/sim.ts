@@ -1,5 +1,5 @@
 // Plays days with the simple one-thumb bot on the pure logic and prints the kill-criteria numbers.
-// Usage: node tools/sim.ts [runs] [careful|naive|greedy|safe] [margin seconds]
+// Usage: node tools/sim.ts [runs] [careful|naive|greedy|safe] [margin seconds]   (ASSIST=0: auto-defend off)
 import { thumbInput, createThumbBot, type BotStyle } from '../src/game/logic/bot.ts'
 import { UPGRADES } from '../src/game/logic/config.ts'
 import { advance, createDay, type DayResult } from '../src/game/logic/day.ts'
@@ -9,7 +9,7 @@ const runs = Number(process.argv[2] ?? 30)
 const style = (process.argv[3] ?? 'careful') as BotStyle
 
 function playDay(progress: Progress, seed: number): DayResult {
-  const state = createDay({ day: progress.day, seed, upgrades: progress.upgrades })
+  const state = createDay({ day: progress.day, seed, upgrades: progress.upgrades, assist: process.env.ASSIST !== '0' })
   const bot = createThumbBot(seed, style, process.argv[4] === undefined ? undefined : Number(process.argv[4]))
   while (!state.result) advance(state, 1 / 30, (s) => thumbInput(bot, s))
   return state.result

@@ -220,6 +220,7 @@ export interface SettingsView {
   music: number
   zoom: 'near' | 'normal' | 'far'
   reduceMotion: boolean
+  autoDefend: boolean
   locale: 'en' | 'cs'
 }
 
@@ -270,11 +271,12 @@ export interface SettingsActions {
   music: (v: number) => void
   zoom: (v: SettingsView['zoom']) => void
   reduceMotion: (on: boolean) => void
+  autoDefend: (on: boolean) => void
   locale: (l: SettingsView['locale']) => void
   back: () => void
 }
 
-/** Settings: volumes, language, the default camera distance and reduced motion. Changes apply at once. */
+/** Settings: volumes, language, the default camera distance, the wolf assist and reduced motion. Changes apply at once. */
 export function settingsScreen(view: SettingsView, actions: SettingsActions): HTMLElement {
   const root = el('div', 'screen dim')
   const panel = el('div', 'panel sheet')
@@ -286,6 +288,7 @@ export function settingsScreen(view: SettingsView, actions: SettingsActions): HT
     slider(t('music'), 'music', view.music, actions.music, 'music'),
     segmented(t('language'), 'globe', [{ value: 'cs', text: 'Čeština' }, { value: 'en', text: 'English' }] as const, view.locale, actions.locale, 'language'),
     segmented(t('cameraZoom'), 'camera', [{ value: 'near', text: t('zoomNear') }, { value: 'normal', text: t('zoomNormal') }, { value: 'far', text: t('zoomFar') }] as const, view.zoom, actions.zoom, 'zoom'),
+    segmented(t('autoDefend'), 'wolfHead', [{ value: 'off', text: t('off') }, { value: 'on', text: t('on') }] as const, view.autoDefend ? 'on' : 'off', (v) => actions.autoDefend(v === 'on'), 'auto-defend'),
     segmented(t('reduceMotion'), 'motion', [{ value: 'off', text: t('off') }, { value: 'on', text: t('on') }] as const, view.reduceMotion ? 'on' : 'off', (v) => actions.reduceMotion(v === 'on'), 'reduce-motion'),
   )
   panel.append(list, button(t('back'), null, '', actions.back, 'settings-back'))

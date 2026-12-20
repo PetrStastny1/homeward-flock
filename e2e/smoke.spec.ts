@@ -71,7 +71,7 @@ test('the menu: settings apply and persist, quit saves the day, Continue resumes
   await page.getByTestId('settings-back').click()
   await expect(page.getByTestId('pause')).toContainText('Pauza')
   const saved = await page.evaluate(() => (window as unknown as MenuHooks).homeward.saved().settings)
-  expect(saved).toEqual({ sfx: 0.8, music: 0.2, zoom: 'far', reduceMotion: true })
+  expect(saved).toEqual({ sfx: 0.8, music: 0.2, zoom: 'far', reduceMotion: true, autoDefend: true })
   // Quit to the title: the day is saved, and Continue picks it up at the same moment.
   const before = await page.evaluate(() => {
     const s = (window as unknown as MenuHooks).homeward.state()
@@ -232,5 +232,111 @@ test('a wolf warns 6–8 s ahead: edge arrow with a countdown, a red blip on the
   expect(secs).toBeGreaterThanOrEqual(6)
   await marker.dispatchEvent('pointerdown')
   await expect.poll(async () => page.evaluate(() => (window as unknown as WolfHooks).homeward.state().shepherd.chase)).toBe(0)
+  expect(errors).toEqual([])
+})
+
+type ChaseHooks = {
+  homeward: {
+    state: () => {
+      time: number
+      length: number
+      assist: boolean
+      flock: { x: number; y: number; spread: number }
+      shepherd: { x: number; y: number; vx: number; vy: number; dest: { x: number; y: number } | null; chase: number }
+      wolves: { id: number; x: number; y: number; vx: number; vy: number; state: string; timer: number; target: number; hit: number }[]
+      sheep: { id: number; x: number; y: number; state: string; bolt: { x: number; y: number } | null }[]
+      dogs: { x: number; y: number }[]
+    }
+    toScreen: (x: number, y: number, lift?: number) => { x: number; y: number }
+    saved: () => { settings: { autoDefend: boolean } }
+  }
+}
+
+test('pursuit: tap a wolf driving a sheep off, the shepherd runs it down, gives it the crook and walks back; the map head works too', async ({ page }) => {
+  const errors = watchErrors(page)
+  await page.addInitScript(() => localStorage.clear())
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?lang=en&test')
+  await page.getByTestId('play').click()
+  await page.keyboard.down('ArrowUp')
+  await page.waitForTimeout(600)
+  await page.keyboard.up('ArrowUp')
+  await page.evaluate(() => {
+    const s = (window as unknown as ChaseHooks).homeward.state()
+    s.time = s.length * 0.6 + 0.1
+  })
+  await expect.poll(async () => page.evaluate(() => (window as unknown as ChaseHooks).homeward.state().wolves.length), { timeout: 4000 }).toBeGreaterThan(0)
+  // A wolf 14 m off, driving a grabbed sheep away across the valley, the dog far away: only the shepherd can help.
+  const wolfAt = await page.evaluate(() => {
+    const h = (window as unknown as ChaseHooks).homeward
+    const s = h.state()
+    for (const d of s.dogs) {
+      d.x = 15
+      d.y = 250
+    }
+    const sh = s.shepherd
+    const prey = s.sheep[1]
+    prey.x = sh.x + 3
+    prey.y = sh.y - 14
+    prey.state = 'bolting'
+    prey.bolt = { x: 190, y: prey.y - 20 }
+    const w = s.wolves[0]
+    w.state = 'herding'
+    w.target = prey.id
+    w.timer = 0
+    w.x = prey.x - 2
+    w.y = prey.y + 0.5
+    return h.toScreen(w.x, w.y, 0.7)
+  })
+  expect(wolfAt.x).toBeGreaterThan(0)
+  expect(wolfAt.x).toBeLessThan(390)
+  await page.mouse.click(wolfAt.x, wolfAt.y)
+  await expect.poll(async () => page.evaluate(() => (window as unknown as ChaseHooks).homeward.state().shepherd.chase), { timeout: 2000 }).toBe(0)
+  // He runs it down: the crook lands (the wolf's knock-back clock starts).
+  await expect.poll(async () => page.evaluate(() => (window as unknown as ChaseHooks).homeward.state().wolves[0].hit), { timeout: 6000 }).toBeGreaterThan(0)
+  const after = await page.evaluate(() => {
+    const s = (window as unknown as ChaseHooks).homeward.state()
+    return { wolf: s.wolves[0].state, chase: s.shepherd.chase, sheep: s.sheep[1].state, dest: s.shepherd.dest, flock: s.flock }
+  })
+  expect(after.wolf).toBe('fleeing')
+  expect(after.chase).toBe(-1)
+  expect(after.sheep).toBe('out')
+  // Back to his sheep: he walks to the near edge of the flock (or stands, if he is already by it).
+  if (after.dest) expect(Math.hypot(after.dest.x - after.flock.x, after.dest.y - after.flock.y)).toBeLessThan(after.flock.spread + 4)
+
+  // A wolf's head on the minimap is a target too.
+  await page.evaluate(() => {
+    const s = (window as unknown as ChaseHooks).homeward.state()
+    const w = s.wolves[0]
+    w.state = 'warning'
+    w.timer = 30
+    w.hit = 0
+    w.x = 50
+    w.y = 120
+  })
+  await page.waitForTimeout(250)
+  const head = await page.evaluate(() => {
+    const box = document.querySelector('[data-testid="minimap"] canvas')!.getBoundingClientRect()
+    return { x: box.left + (50 / 200) * box.width, y: box.top + (120 / 260) * box.height }
+  })
+  await page.mouse.click(head.x, head.y)
+  await expect.poll(async () => page.evaluate(() => (window as unknown as ChaseHooks).homeward.state().shepherd.chase)).toBe(0)
+  await expect(page.getByTestId('minimap')).not.toHaveClass(/big/)
+  // A tap on the ground calls him off.
+  const ground = await page.evaluate(() => {
+    const h = (window as unknown as ChaseHooks).homeward
+    const sh = h.state().shepherd
+    return h.toScreen(sh.x - 3, sh.y + 4)
+  })
+  await page.mouse.click(ground.x, ground.y)
+  await expect.poll(async () => page.evaluate(() => (window as unknown as ChaseHooks).homeward.state().shepherd.chase)).toBe(-1)
+
+  // The assist is a setting, on by default, and switching it off reaches the day at once.
+  expect(await page.evaluate(() => (window as unknown as ChaseHooks).homeward.state().assist)).toBe(true)
+  await page.getByTestId('pause-button').click()
+  await page.getByTestId('open-settings').click()
+  await page.getByTestId('auto-defend').getByText('Off').click()
+  expect(await page.evaluate(() => (window as unknown as ChaseHooks).homeward.saved().settings.autoDefend)).toBe(false)
+  expect(await page.evaluate(() => (window as unknown as ChaseHooks).homeward.state().assist)).toBe(false)
   expect(errors).toEqual([])
 })

@@ -43,6 +43,18 @@ export const SHEPHERD_ACCEL = 18
 export const SHEPHERD_SCARE = 3.4
 /** Speed factor when the shepherd sprints at a wolf the player tapped (v4: was 1.25). */
 export const SHEPHERD_SPRINT = 1.6
+/**
+ * v5 pursuit (a tap on a wolf): the shepherd runs at where the wolf will be, not where it was. He leads it by at
+ * most this many seconds, re-plans a path round obstacles this often when the straight line is blocked, and
+ * gives up after this long (then walks back to the flock).
+ */
+export const PURSUIT_MAX_LEAD = 2
+export const PURSUIT_REPLAN = 0.25
+export const PURSUIT_TIMEOUT = 12
+/** Closer than this he stops leading and runs straight at the wolf. */
+export const PURSUIT_CLOSE = 4
+/** Assist (a setting, on by default): a wolf grabbing a sheep this close to the shepherd makes him go after it. */
+export const ASSIST_RANGE = 10
 
 export const SHEEP_RADIUS = 0.7
 export const SHEEP_WALK = 4.6

@@ -373,7 +373,7 @@ function openSettings(back: () => void): void {
   }
   show(
     settingsScreen(
-      { sfx: saved.settings.sfx, music: saved.settings.music, zoom: saved.settings.zoom, reduceMotion: reduceMotion(), locale: currentLocale() },
+      { sfx: saved.settings.sfx, music: saved.settings.music, zoom: saved.settings.zoom, reduceMotion: reduceMotion(), autoDefend: saved.settings.autoDefend, locale: currentLocale() },
       {
         sfx: (v) => {
           sound.unlock()
@@ -389,6 +389,10 @@ function openSettings(back: () => void): void {
           setZoom(ZOOM_PRESETS[z])
         },
         reduceMotion: (on) => update({ reduceMotion: on }),
+        autoDefend: (on) => {
+          update({ autoDefend: on })
+          day.assist = on
+        },
         locale: (l) => {
           setLocale(l)
           saved = { ...saved, locale: l }
@@ -411,7 +415,8 @@ function startDay(resumed?: DayState): void {
   sound.unlock()
   sound.tap()
   const progress = saved.progress
-  day = resumed ?? createDay({ day: progress.day, seed: seedFor(progress.day), upgrades: progress.upgrades, sheep: forcedSheep })
+  day = resumed ?? createDay({ day: progress.day, seed: seedFor(progress.day), upgrades: progress.upgrades, sheep: forcedSheep, assist: saved.settings.autoDefend })
+  day.assist = saved.settings.autoDefend
   if (!resumed && saved.dayInProgress) {
     saved = { ...saved, dayInProgress: null }
     persist()
@@ -440,6 +445,13 @@ function startDay(resumed?: DayState): void {
     if (mode !== 'day') return
     pendingGoto = { x, y }
     sound.tap()
+  }
+  // A tap on a wolf's head on the map: the shepherd sprints at it.
+  hud.minimap.onPickWolf = (id) => {
+    if (mode !== 'day') return
+    sound.unlock()
+    pendingChase = id
+    sound.select()
   }
   // A tap on a wolf's edge arrow: the shepherd sprints at it.
   hud.onWolfTap = (id) => {
@@ -565,6 +577,10 @@ function react(events: DayEvent[]): void {
       case 'bonk':
         sound.bonk()
         pasture?.bonk(e.wolf)
+        break
+      case 'pursue':
+        // A tap already clicked; the assist gets its own cue so the player knows why he ran.
+        if (e.auto) sound.select()
         break
       case 'whistle':
         sound.whistle()

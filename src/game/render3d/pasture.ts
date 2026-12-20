@@ -74,6 +74,10 @@ const MAX_DOGS = 2
 const MAX_WOLVES = 4
 const PUFFS = 14
 const PATH_DOTS = 48
+/** Red dashes of the pursuit line from the shepherd to the wolf he runs after. */
+const CHASE_DASHES = 64
+const DASH = 1.1
+const DASH_GAP = 0.75
 const SWING_SECONDS = 0.55
 
 interface Light {
@@ -312,6 +316,7 @@ export class Pasture {
   private readonly wolfGlows: Mesh[] = []
   private readonly eyes: Sprite[] = []
   private readonly chaseRing: Mesh
+  private readonly chaseDashes: InstancedMesh
   private readonly penLight = new PointLight('#ffb35c', 0, 40, 1.6)
   private readonly penGlow: Sprite
   private readonly windowGlow: Sprite
@@ -396,6 +401,20 @@ export class Pasture {
     this.selectRing = flat(0.86, '#ffd75e', 0.9)
     this.destRing = flat(0.7, '#fff6d8', 0.9)
     this.chaseRing = flat(0.82, '#ff3b2a', 0.95)
+    // A target mark on the wolf: four ticks round the ring, so it reads as "this one" and not as another wolf ring.
+    for (let k = 0; k < 4; k++) {
+      const tick = new Mesh(new PlaneGeometry(0.5, 0.16).rotateX(-Math.PI / 2), this.chaseRing.material)
+      const a = (k * Math.PI) / 2
+      tick.position.set(Math.cos(a) * 1.12, 0, Math.sin(a) * 1.12)
+      tick.rotation.y = -a
+      tick.renderOrder = 2
+      this.chaseRing.add(tick)
+    }
+    this.chaseDashes = new InstancedMesh(new PlaneGeometry(DASH, 0.34).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: '#ff3b2a', transparent: true, opacity: 0.9, depthWrite: false }), CHASE_DASHES)
+    this.chaseDashes.renderOrder = 2
+    this.chaseDashes.frustumCulled = false
+    this.chaseDashes.count = 0
+    this.scene.add(this.chaseDashes)
     this.pathDots = new InstancedMesh(new CircleGeometry(0.16, 10).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: '#fff6d8', transparent: true, opacity: 0.85, depthWrite: false }), PATH_DOTS)
     this.pathDots.renderOrder = 2
     this.pathDots.frustumCulled = false
@@ -1191,7 +1210,28 @@ export class Pasture {
     if (chased) {
       this.chaseRing.position.set(chased.x - W / 2, 0.08, chased.y - L / 2)
       this.chaseRing.scale.setScalar(1.25 * WOLF_SCALE + (reduceMotion ? 0 : 0.3 * Math.sin(now * 10)))
+      this.chaseRing.rotation.y = reduceMotion ? 0 : now * 1.5
     }
+    // The pursuit line: red dashes from the shepherd to that wolf, marching towards it.
+    let dashes = 0
+    if (chased) {
+      const dx = chased.x - sh.x
+      const dy = chased.y - sh.y
+      const len = Math.hypot(dx, dy)
+      const from = 1.2
+      const to = len - 1.3 * WOLF_SCALE
+      if (to > from) {
+        q.setFromAxisAngle(up, -Math.atan2(dy, dx))
+        const period = DASH + DASH_GAP
+        const offset = reduceMotion ? 0 : (now * 3) % period
+        for (let d = from + offset + DASH / 2; d < to - DASH / 2 && dashes < CHASE_DASHES; d += period) {
+          m.compose(pos.set(sh.x + (dx * d) / len - W / 2, 0.07, sh.y + (dy * d) / len - L / 2), q, scl.set(1, 1, 1))
+          this.chaseDashes.setMatrixAt(dashes++, m)
+        }
+      }
+    }
+    this.chaseDashes.count = dashes
+    this.chaseDashes.instanceMatrix.needsUpdate = true
 
     // Crook impacts: a burst star, a dust puff, little stars over the stunned wolf.
     for (let k = this.pendingBonks.length - 1; k >= 0; k--) {

@@ -280,6 +280,8 @@ export class Hud {
       while (this.wolfMarkers.length <= i) this.wolfMarkers.push(this.marker('wolf', 'wolfHead'))
       const m = this.wolfMarkers[i]
       m.dataset.wolf = `${wolf.id}`
+      // The wolf he is running after: a dashed target outline on its arrow.
+      m.classList.toggle('chased', state.shepherd.chase === wolf.id)
       if (wolf.state !== 'warning' && wolf.state !== 'stalking' && wolf.state !== 'herding') {
         m.hidden = true
         this.etaStart.delete(wolf.id)

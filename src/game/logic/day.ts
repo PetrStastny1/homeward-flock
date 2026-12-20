@@ -1,8 +1,9 @@
-import { DAY_SECONDS, DUSK_AT, GOLDEN_AT, GRASS_REGROW, NIGHT_GRACE, NIGHT_HOME_RADIUS, PEN, SHEPHERD_ACCEL, SHEPHERD_SPEED, SHEPHERD_SPRINT, STEP, WHISTLE_COOLDOWN, WHISTLE_SECONDS, recipeForDay, type DayRecipe, type UpgradeId } from './config.ts'
+import { DAY_SECONDS, DUSK_AT, GOLDEN_AT, GRASS_REGROW, NIGHT_GRACE, NIGHT_HOME_RADIUS, PEN, PURSUIT_REPLAN, PURSUIT_TIMEOUT, SHEPHERD_ACCEL, SHEPHERD_SPEED, STEP, WHISTLE_COOLDOWN, WHISTLE_SECONDS, recipeForDay, type DayRecipe, type UpgradeId } from './config.ts'
 import { stepDogs } from './dog.ts'
 import { flockCentre, stepSheep } from './flock.ts'
 import { seeded, type Rng } from './rng.ts'
-import { findPath } from './path.ts'
+import { clearLine, findPath } from './path.ts'
+import { PURSUIT_SPEED, pursuable, pursuitAim, returnToFlock, startPursuit } from './pursuit.ts'
 import { createValley, pushOut, type Valley } from './valley.ts'
 import type { Vec } from './vec.ts'
 import { stepWolves } from './wolves.ts'
@@ -23,8 +24,10 @@ export interface Shepherd extends Body {
   dest: Vec | null
   /** Remaining waypoints to `dest` (the last one is `dest`). */
   path: Vec[]
-  /** Wolf id he walks after (a tap on a wolf), or -1. */
+  /** Wolf id he runs after (a tap on a wolf, or the assist), or -1. */
   chase: number
+  /** Seconds the current pursuit has lasted (it is given up after PURSUIT_TIMEOUT). */
+  chaseFor: number
   /** Seconds left of a swing of the crook (0 = none). The bonk lands at the start. */
   swing: number
   repath: number
@@ -97,6 +100,8 @@ export type DayEvent =
   | { type: 'night' }
   | { type: 'wolfWarn'; wolf: number }
   | { type: 'wolfScared'; wolf: number }
+  /** The shepherd sets off after a wolf: a tap on it, or the assist (`auto`) when it grabs a sheep near him. */
+  | { type: 'pursue'; wolf: number; auto: boolean }
   /** The shepherd's crook hits a wolf: it yelps and runs for the forest. */
   | { type: 'bonk'; wolf: number }
   | { type: 'bolt'; sheep: number }
@@ -133,6 +138,8 @@ export interface DayState {
   dogs: Dog[]
   wolves: Wolf[]
   wolvesSpawned: number
+  /** Assist setting: a wolf grabbing a sheep within ASSIST_RANGE of the shepherd makes him go after it. */
+  assist: boolean
   /** The early wolf from the alpine meadow's forest has come out. */
   prizeWolf: boolean
   whistle: { active: number; cooldown: number }
@@ -153,6 +160,8 @@ export interface DayOptions {
   upgrades?: readonly UpgradeId[]
   /** Overrides the day's flock size (performance checks with 40 sheep). */
   sheep?: number
+  /** The auto-defend assist (a setting, on by default). */
+  assist?: boolean
 }
 
 export function createDay(options: DayOptions): DayState {
@@ -201,11 +210,12 @@ export function createDay(options: DayOptions): DayState {
     time: 0,
     started: false,
     accumulator: 0,
-    shepherd: { x: gateX, y: PEN.y0 - 4, vx: 0, vy: 0, heading: -Math.PI / 2, dest: null, path: [], chase: -1, swing: 0, repath: 0 },
+    shepherd: { x: gateX, y: PEN.y0 - 4, vx: 0, vy: 0, heading: -Math.PI / 2, dest: null, path: [], chase: -1, chaseFor: 0, swing: 0, repath: 0 },
     sheep,
     dogs,
     wolves: [],
     wolvesSpawned: 0,
+    assist: options.assist ?? true,
     prizeWolf: false,
     whistle: { active: 0, cooldown: 0 },
     flock: { x: gateX, y: PEN.y0 - 12, spread: 4, out: count },
@@ -257,7 +267,7 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
     events.push({ type: 'dusk' })
   }
 
-  moveShepherd(state, input, dt)
+  moveShepherd(state, input, dt, events)
 
   state.whistle.cooldown = Math.max(0, state.whistle.cooldown - dt)
   state.whistle.active = Math.max(0, state.whistle.active - dt)
@@ -309,12 +319,10 @@ function regrow(state: DayState): void {
   for (let i = 0; i < grass.length; i++) if (grass[i] < 1) grass[i] = Math.min(1, grass[i] + add)
 }
 
-/** Speed factor when the shepherd runs at a wolf he was sent after: a sprint. */
-const CHASE_RUN = SHEPHERD_SPRINT
 /** Distance at which a tapped destination counts as reached. */
 const ARRIVE = 0.4
 
-function moveShepherd(state: DayState, input: DayInput, dt: number): void {
+function moveShepherd(state: DayState, input: DayInput, dt: number, events: DayEvent[]): void {
   const s = state.shepherd
   s.swing = Math.max(0, s.swing - dt)
   if (input.goto) {
@@ -328,20 +336,14 @@ function moveShepherd(state: DayState, input: DayInput, dt: number): void {
       s.dest = s.path.length ? s.path[s.path.length - 1] : null
     }
   }
-  if (input.chase != null) {
-    const wolf = state.wolves[input.chase]
-    if (wolf && wolf.state !== 'waiting') {
-      s.chase = wolf.id
-      s.repath = 0
-    }
-  }
+  if (input.chase != null) startPursuit(state, input.chase, false, events)
   let wantX = 0
   let wantY = 0
-  const steerBy = (gx: number, gy: number, slow: number, run = 1) => {
+  const steerBy = (gx: number, gy: number, slow: number, full = SHEPHERD_SPEED) => {
     const dx = gx - s.x
     const dy = gy - s.y
     const d = Math.hypot(dx, dy)
-    const speed = SHEPHERD_SPEED * run * Math.min(1, Math.max(0, (d - slow) / 3.5))
+    const speed = full * Math.min(1, Math.max(0, (d - slow) / 3.5))
     if (d > 0.01) {
       wantX = (dx / d) * speed
       wantY = (dy / d) * speed
@@ -369,21 +371,26 @@ function moveShepherd(state: DayState, input: DayInput, dt: number): void {
     s.chase = -1
   } else if (s.chase >= 0) {
     const wolf = state.wolves[s.chase]
-    if (!wolf || (wolf.state !== 'stalking' && wolf.state !== 'herding' && wolf.state !== 'warning')) {
-      s.chase = -1
-      s.dest = null
-      s.path = []
+    s.chaseFor += dt
+    if (!pursuable(wolf) || s.chaseFor > PURSUIT_TIMEOUT) {
+      // The wolf ran off (the dog, the forest) or he could not catch it: back to the sheep.
+      returnToFlock(state)
     } else {
+      // Run at where the wolf will be; straight when the way is open, else on a path re-planned every few frames.
+      const aim = pursuitAim(state, wolf)
       s.repath -= dt
-      if (s.repath <= 0 || !s.path.length) {
-        s.repath = 0.4
-        s.path = findPath(state.valley, s, wolf)
+      if (clearLine(state.valley, s, aim)) {
+        s.path = [aim]
+        s.repath = 0
+      } else if (s.repath <= 0 || !s.path.length) {
+        s.repath = PURSUIT_REPLAN
+        s.path = findPath(state.valley, s, aim)
       }
+      while (s.path.length > 1 && Math.hypot(s.path[0].x - s.x, s.path[0].y - s.y) < 1.2) s.path.shift()
       s.dest = { x: wolf.x, y: wolf.y }
-      const next = s.path[0] ?? wolf
-      // He runs at a wolf, a little faster than he walks.
-      steerBy(next.x, next.y, 0, CHASE_RUN)
-      if (s.path.length && Math.hypot(next.x - s.x, next.y - s.y) < 1.2) s.path.shift()
+      const next = s.path[0] ?? aim
+      // Full sprint all the way: the crook lands from SHEPHERD_SCARE, before he would need to brake.
+      steerBy(next.x, next.y, -10, PURSUIT_SPEED)
     }
   } else if (s.dest) {
     // Skip waypoints already reached; slow down only into the last one.
@@ -396,7 +403,8 @@ function moveShepherd(state: DayState, input: DayInput, dt: number): void {
       s.path = []
     }
   }
-  const k = Math.min(1, (SHEPHERD_ACCEL * dt) / SHEPHERD_SPEED)
+  // He breaks into a sprint quickly when he goes after a wolf.
+  const k = Math.min(1, ((s.chase >= 0 ? 2 : 1) * SHEPHERD_ACCEL * dt) / SHEPHERD_SPEED)
   s.vx += (wantX - s.vx) * k
   s.vy += (wantY - s.vy) * k
   s.x += s.vx * dt

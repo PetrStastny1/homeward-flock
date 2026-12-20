@@ -32,5 +32,9 @@ export function restoreDay(snapshot: DaySnapshot): DayState | null {
   snapshot.grass.forEach((g, i) => (valley.grass[i] = g / 1000))
   const rand = seeded(0)
   rand.state = snapshot.rand >>> 0
-  return { ...structuredClone(snapshot.state), recipe, valley, rand, result: null }
+  const state = { ...structuredClone(snapshot.state), recipe, valley, rand, result: null }
+  // v4 saves have no pursuit clock or assist flag.
+  state.shepherd.chaseFor ??= 0
+  state.assist ??= true
+  return state
 }

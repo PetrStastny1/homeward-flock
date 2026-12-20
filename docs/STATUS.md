@@ -1,10 +1,28 @@
 # Status: Homeward Flock prototype
 
-Updated 2026-12-20 (v4 on branch `prototype-v2`: menu and settings, a camera that shows the way, a minimap, earlier wolf warnings, visible grazing progress; after Petr played v3 on his phone).
+Updated 2026-12-20 (v5 on branch `prototype-v2`: the shepherd pursues a tapped wolf, leading it instead of running at where it was; after Petr played v4).
 
 - **Goal:** a 2–3 day prototype of one day on the pasture, to decide go/kill against the critic's conditions in /home/claude/research/pastyr-posudek.md (section B.6, point 7).
 - **Repo:** https://github.com/PetrStastny1/homeward-flock. Work on `prototype-v2`; `main` is fast-forwarded to it. The site (`gh-pages`) is deployed by the coordinator from `dist/` (relative base).
 - **Run:** `npm run dev`, then open the printed URL. `?lang=cs|en`, `?sheep=40` (flock size override), `?test` (hooks for tools), `?manual` (stepped clock for captures), `?procedural` (skip the glTF characters).
+
+## v5 (Petr's feedback on v4)
+
+Petr: "Není to špatné, ale ještě by to chtělo, aby když ovládám pastýře a objeví se vlk a já na něj kliknu, aby se pastýř adaptoval na pohyb vlka… ne že ho budu někde nahánět."
+
+- **Pursuit** (`src/game/logic/pursuit.ts`, pure). A tap on a wolf, on its edge arrow or on its red head on the minimap (small or big) sets the shepherd to pursue it. Each step he aims at the intercept point: the wolf's position led by its velocity for the time he needs to meet it (solved exactly, capped at 2 s; straight at the wolf within 4 m or while it stands warning). Clear line: he runs straight at it; otherwise an A* path round rocks, trees and the stream, re-planned every 0.25 s. He sprints at 9.6 m/s (the wolf drives a sheep at about 6–7.3, runs at 7.5) with twice the usual acceleration. The crook lands by itself from 3.4 m (from the wolf, not the sheep, when it is the wolf he is after), the wolf yelps and runs, the sheep turns back.
+- **After it** he walks back to the near edge of the flock and stops (also when he gives up after 12 s or the dog drove the wolf off). A tap on the ground, a hold or the keys call him off at once.
+- **Marking.** A red dashed line on the ground from him to the wolf, marching towards it; a turning red target ring with four ticks on the wolf; a red line on the minimap; a dashed outline on the wolf's edge arrow while it is off screen.
+- **Assist** (Settings → "Pomoc proti vlkům", on by default, saved): a wolf grabbing a sheep within 10 m of the shepherd makes him go after it without a tap, with a click cue. It fires only at the grab, so it never overrules a player who called him off.
+- **Tests.** `pursuit.test.ts`: the intercept maths (standing, crossing, faster and slower targets), the speeds, a herded sheep saved with the crook and the walk back, leading beats tail-chasing a crossing wolf, a rock in the way, ground tap and time-out end it, the assist on and off. e2e: tap a moving wolf on a 390×844 screen, he runs it down and bonks it; the minimap head starts a pursuit; a ground tap ends it; the setting reaches the day at once. `tools/capture/pursuit-shot.ts` takes phone screenshots of a pursuit.
+
+### Kill criteria, re-checked for v5
+
+| | Result |
+|---|---|
+| (b) day 3 on 390×844, one thumb, ≥ 80 % home | **Pass.** Careful thumb bot, real touch taps, production build at DPR 2, each day started fresh (`START_DAY`): day 1 20/20, day 2 26/26, day 3 31/32. Logic, 30 runs × 3 days (`npm run sim`), day 3: careful 100 % mean (min 97 %), naive 99 % (min 97 %, chased 0.2 per day; with `ASSIST=0` 99 %, min 94 %, chased 0.4), late with zero slack 100 % (min 97 %), greedy 100 %, safe 100 %. Wool: careful day 3 42.8 (unchanged). |
+| (c) 60 fps with 40 sheep | Not re-measured: the pursuit adds one instanced mesh (≤ 64 dashes) and a straight-line check per step; the A* runs at most 4× a second and only when the line is blocked. |
+| (a) the first minute is fun | **Needs Petr again.** |
 
 ## v4 (Petr's feedback on v3, played on his phone)
 
@@ -100,7 +118,7 @@ Petr: the art was not good enough (sheep, dogs, wolves), the shepherd slid inste
 
 ## Open (in priority order)
 
-1. Petr to play v4: the menu, the pulled-back camera and minimap, the wolf countdown arrows, the grazing progress.
+1. Petr to play v5: tap a wolf (or its arrow or map head) and the shepherd runs it down; the assist setting. Also still the v4 menu, camera, minimap and grazing progress.
 2. Human playtest on a mid Android phone: first-minute fun, real fps with the ≈ 270 k-triangle scene.
 3. Sound is still synthesised placeholder (the bonk and yelp too); real samples before any portal build.
 4. Not in the prototype: CrazyGames/Poki adapter, music, onboarding beyond the hint, a 60-day economy simulation, more valleys.
