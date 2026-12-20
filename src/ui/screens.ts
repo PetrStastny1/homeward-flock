@@ -1,7 +1,7 @@
 import { UPGRADES, WOOL_PRICE, type UpgradeId } from '../game/logic/config.ts'
 import type { DayResult } from '../game/logic/day.ts'
 import { canBuy, lambsAfter, priceOf, type Progress } from '../game/logic/economy.ts'
-import { currentLocale, t, type TextKey } from '../i18n/i18n.ts'
+import { t, type TextKey } from '../i18n/i18n.ts'
 import { icon, type IconName } from './icons.ts'
 
 /** Accessible DOM screens over the 3D valley. Every screen is readable from its icons alone; text supports them. */
@@ -23,43 +23,37 @@ function button(label: string, iconName: IconName | null, className: string, onC
   return b
 }
 
-function roundButton(label: string, iconName: IconName, onClick: () => void, testId?: string): HTMLButtonElement {
-  const b = el('button', 'round-button')
-  b.type = 'button'
-  b.setAttribute('aria-label', label)
-  b.title = label
-  b.append(icon(iconName))
-  b.addEventListener('click', onClick)
-  if (testId) b.dataset.testid = testId
-  return b
-}
-
 export interface TitleActions {
-  play: () => void
+  /** Absent when there is nothing to continue. */
+  continue: (() => void) | null
   newGame: () => void
-  toggleSound: () => void
-  toggleLanguage: () => void
+  settings: () => void
 }
 
-export function titleScreen(progress: Progress, sound: boolean, actions: TitleActions): HTMLElement {
+/** Title: Continue (when there is a saved game), New game, Settings. */
+export function titleScreen(continueDay: number | null, actions: TitleActions): HTMLElement {
   const root = el('div', 'screen title')
   const head = el('div')
   head.append(el('h1', 'logo', t('title')), el('p', 'tagline', t('tagline')))
-  const play = button(progress.day > 1 ? t('continueDay', { day: progress.day }) : t('play'), 'play', 'primary', actions.play, 'play')
-  const row = el('div', 'row')
-  row.append(roundButton(t('sound'), sound ? 'soundOn' : 'soundOff', actions.toggleSound, 'sound'))
-  const lang = el('button', 'round-button')
-  lang.type = 'button'
-  lang.setAttribute('aria-label', t('language'))
-  lang.textContent = currentLocale() === 'cs' ? 'CZ' : 'EN'
-  lang.style.fontWeight = '900'
-  lang.addEventListener('click', actions.toggleLanguage)
-  lang.dataset.testid = 'language'
-  row.append(lang)
-  if (progress.day > 1) row.append(roundButton(t('newGame'), 'restart', actions.newGame, 'new-game'))
-  const bottom = el('div', 'title-actions')
-  bottom.append(play, row)
+  const bottom = el('div', 'title-actions menu-stack')
+  if (actions.continue && continueDay) bottom.append(button(t('continueDayN', { day: continueDay }), 'play', 'primary', actions.continue, 'continue'))
+  bottom.append(button(actions.continue ? t('newGame') : t('play'), actions.continue ? 'restart' : 'play', actions.continue ? 'quiet' : 'primary', actions.newGame, actions.continue ? 'new-game' : 'play'))
+  bottom.append(button(t('settings'), 'gear', 'quiet', actions.settings, 'settings'))
   root.append(head, bottom)
+  return root
+}
+
+/** A yes/no sheet for a step that loses progress. */
+export function confirmScreen(title: string, text: string, yes: string, onYes: () => void, onNo: () => void): HTMLElement {
+  const root = el('div', 'screen dim')
+  const panel = el('div', 'panel')
+  panel.dataset.testid = 'confirm'
+  panel.append(el('h2', '', title), el('p', 'note', text))
+  const col = el('div', 'title-actions menu-stack')
+  col.style.marginTop = 'var(--space-5)'
+  col.append(button(yes, 'restart', 'primary', onYes, 'confirm-yes'), button(t('cancel'), null, 'quiet', onNo, 'confirm-no'))
+  panel.append(col)
+  root.append(panel)
   return root
 }
 
@@ -197,19 +191,104 @@ export function shopScreen(progress: Progress, buy: (id: UpgradeId) => void, bac
 
 export interface PauseActions {
   resume: () => void
+  settings: () => void
   restart: () => void
-  toggleSound: () => void
+  quit: () => void
 }
 
-export function pauseScreen(sound: boolean, actions: PauseActions): HTMLElement {
+/** The in-day menu: a sheet over the paused valley. */
+export function pauseScreen(day: number, actions: PauseActions): HTMLElement {
   const root = el('div', 'screen dim')
-  const panel = el('div', 'panel')
+  const panel = el('div', 'panel sheet')
   panel.dataset.testid = 'pause'
-  panel.append(el('h2', '', t('pause')))
-  const col = el('div', 'title-actions')
-  col.style.marginTop = 'var(--space-5)'
-  col.append(button(t('resume'), 'play', 'primary', actions.resume, 'resume'), button(t('restartDay'), 'restart', 'quiet', actions.restart, 'restart'), button(t('sound'), sound ? 'soundOn' : 'soundOff', 'quiet', actions.toggleSound, 'pause-sound'))
+  panel.append(el('h2', '', t('pause')), el('p', 'note', t('day', { day })))
+  const col = el('div', 'title-actions menu-stack')
+  col.style.marginTop = 'var(--space-4)'
+  col.append(
+    button(t('resume'), 'play', 'primary', actions.resume, 'resume'),
+    button(t('settings'), 'gear', 'quiet', actions.settings, 'open-settings'),
+    button(t('restartDay'), 'restart', 'quiet', actions.restart, 'restart'),
+    button(t('quitToTitle'), 'exit', 'quiet', actions.quit, 'quit'),
+  )
   panel.append(col)
+  root.append(panel)
+  return root
+}
+
+export interface SettingsView {
+  sfx: number
+  music: number
+  zoom: 'near' | 'normal' | 'far'
+  reduceMotion: boolean
+  locale: 'en' | 'cs'
+}
+
+function slider(label: string, iconName: IconName, value: number, onChange: (v: number) => void, testId: string): HTMLElement {
+  const row = el('label', 'setting')
+  const input = el('input', 'slider')
+  input.type = 'range'
+  input.min = '0'
+  input.max = '100'
+  input.step = '5'
+  input.value = `${Math.round(value * 100)}`
+  input.dataset.testid = testId
+  input.setAttribute('aria-label', label)
+  const paint = () => input.style.setProperty('--fill', `${input.value}%`)
+  paint()
+  input.addEventListener('input', () => {
+    paint()
+    onChange(Number(input.value) / 100)
+  })
+  row.append(icon(iconName), el('span', 'setting-label', label), input)
+  return row
+}
+
+function segmented<T extends string>(label: string, iconName: IconName, options: readonly { value: T; text: string }[], value: T, onChange: (v: T) => void, testId: string): HTMLElement {
+  const row = el('div', 'setting')
+  const group = el('div', 'segmented')
+  group.setAttribute('role', 'radiogroup')
+  group.setAttribute('aria-label', label)
+  group.dataset.testid = testId
+  for (const o of options) {
+    const b = el('button', 'segment', o.text)
+    b.type = 'button'
+    b.setAttribute('role', 'radio')
+    b.setAttribute('aria-checked', `${o.value === value}`)
+    b.dataset.value = o.value
+    b.addEventListener('click', () => {
+      for (const other of group.children) other.setAttribute('aria-checked', `${other === b}`)
+      onChange(o.value)
+    })
+    group.append(b)
+  }
+  row.append(icon(iconName), el('span', 'setting-label', label), group)
+  return row
+}
+
+export interface SettingsActions {
+  sfx: (v: number) => void
+  music: (v: number) => void
+  zoom: (v: SettingsView['zoom']) => void
+  reduceMotion: (on: boolean) => void
+  locale: (l: SettingsView['locale']) => void
+  back: () => void
+}
+
+/** Settings: volumes, language, the default camera distance and reduced motion. Changes apply at once. */
+export function settingsScreen(view: SettingsView, actions: SettingsActions): HTMLElement {
+  const root = el('div', 'screen dim')
+  const panel = el('div', 'panel sheet')
+  panel.dataset.testid = 'settings-panel'
+  panel.append(el('h2', '', t('settings')))
+  const list = el('div', 'settings')
+  list.append(
+    slider(t('sfx'), 'soundOn', view.sfx, actions.sfx, 'sfx'),
+    slider(t('music'), 'music', view.music, actions.music, 'music'),
+    segmented(t('language'), 'globe', [{ value: 'cs', text: 'Čeština' }, { value: 'en', text: 'English' }] as const, view.locale, actions.locale, 'language'),
+    segmented(t('cameraZoom'), 'camera', [{ value: 'near', text: t('zoomNear') }, { value: 'normal', text: t('zoomNormal') }, { value: 'far', text: t('zoomFar') }] as const, view.zoom, actions.zoom, 'zoom'),
+    segmented(t('reduceMotion'), 'motion', [{ value: 'off', text: t('off') }, { value: 'on', text: t('on') }] as const, view.reduceMotion ? 'on' : 'off', (v) => actions.reduceMotion(v === 'on'), 'reduce-motion'),
+  )
+  panel.append(list, button(t('back'), null, '', actions.back, 'settings-back'))
   root.append(panel)
   return root
 }

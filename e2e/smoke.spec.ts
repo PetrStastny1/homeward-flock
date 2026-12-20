@@ -14,7 +14,12 @@ test('a day starts on the first move, the whistle and pause work', async ({ page
   await page.addInitScript(() => localStorage.clear())
   await page.goto('/?lang=en')
   await page.getByTestId('play').click()
-  await expect(page.getByTestId('sheep-count')).toHaveText('20/20')
+  // HUD: sheep out / home, wool today with the fleece bar, coins.
+  await expect(page.getByTestId('sheep-count')).toHaveText('20')
+  await expect(page.getByTestId('home-count-live')).toHaveText('0')
+  await expect(page.getByTestId('wool-value')).toHaveText('0.0')
+  await expect(page.getByTestId('wool-bar')).toHaveAttribute('aria-valuenow', '0')
+  await expect(page.getByTestId('coins')).toHaveText('0')
   // The sun waits for the first move.
   expect(await page.evaluate(() => (window as unknown as Hooks).homeward.state().time)).toBe(0)
   await page.keyboard.down('ArrowUp')
@@ -28,6 +33,71 @@ test('a day starts on the first move, the whistle and pause work', async ({ page
   await expect(page.getByTestId('pause')).toBeVisible()
   await page.getByTestId('resume').click()
   await expect(page.getByTestId('pause')).toHaveCount(0)
+  // Esc opens the menu and closes it again.
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('pause')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('pause')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+type MenuHooks = { homeward: { state: () => { time: number; day: number; shepherd: { x: number; y: number } }; mode: () => string; userZoom: () => number; saved: () => { settings: { zoom: string; music: number; reduceMotion: boolean | null }; dayInProgress: unknown } } }
+
+test('the menu: settings apply and persist, quit saves the day, Continue resumes it where it was', async ({ page }) => {
+  const errors = watchErrors(page)
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('cleared')) return
+    localStorage.clear()
+    sessionStorage.setItem('cleared', '1')
+  })
+  await page.goto('/?lang=en&test')
+  // A fresh game: no Continue, a Play and Settings.
+  await expect(page.getByTestId('continue')).toHaveCount(0)
+  await expect(page.getByTestId('settings')).toBeVisible()
+  await page.getByTestId('play').click()
+  await page.keyboard.down('ArrowUp')
+  await page.waitForTimeout(1500)
+  await page.keyboard.up('ArrowUp')
+  await page.getByTestId('pause-button').click()
+  await expect(page.getByTestId('pause')).toBeVisible()
+  // Settings from the menu: language, camera, music, reduced motion.
+  await page.getByTestId('open-settings').click()
+  await page.getByTestId('zoom').getByText('Far').click()
+  expect(await page.evaluate(() => (window as unknown as MenuHooks).homeward.userZoom())).toBeCloseTo(1.3)
+  await page.getByTestId('reduce-motion').getByText('On').click()
+  await page.getByTestId('music').fill('20')
+  await page.getByTestId('language').getByText('Čeština').click()
+  await expect(page.getByTestId('settings-panel')).toContainText('Nastavení')
+  await page.getByTestId('settings-back').click()
+  await expect(page.getByTestId('pause')).toContainText('Pauza')
+  const saved = await page.evaluate(() => (window as unknown as MenuHooks).homeward.saved().settings)
+  expect(saved).toEqual({ sfx: 0.8, music: 0.2, zoom: 'far', reduceMotion: true })
+  // Quit to the title: the day is saved, and Continue picks it up at the same moment.
+  const before = await page.evaluate(() => {
+    const s = (window as unknown as MenuHooks).homeward.state()
+    return { time: s.time, x: s.shepherd.x, y: s.shepherd.y }
+  })
+  await page.getByTestId('quit').click()
+  await expect(page.getByTestId('continue')).toBeVisible()
+  await page.reload()
+  await expect(page.getByTestId('continue')).toContainText('den 1')
+  await page.getByTestId('continue').click()
+  expect(await page.evaluate(() => (window as unknown as MenuHooks).homeward.mode())).toBe('day')
+  const after = await page.evaluate(() => {
+    const s = (window as unknown as MenuHooks).homeward.state()
+    return { time: s.time, x: s.shepherd.x, y: s.shepherd.y }
+  })
+  expect(after.time).toBeGreaterThanOrEqual(before.time)
+  expect(after.time - before.time).toBeLessThan(0.5)
+  expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThan(1)
+  // New game asks first, then starts over.
+  await page.getByTestId('pause-button').click()
+  await page.getByTestId('quit').click()
+  await page.getByTestId('new-game').click()
+  await expect(page.getByTestId('confirm')).toBeVisible()
+  await page.getByTestId('confirm-yes').click()
+  expect(await page.evaluate(() => (window as unknown as MenuHooks).homeward.state().time)).toBe(0)
+  expect(await page.evaluate(() => (window as unknown as MenuHooks).homeward.saved().dayInProgress)).toBeNull()
   expect(errors).toEqual([])
 })
 
@@ -59,7 +129,7 @@ test('nightfall ends the day: flock counted, wool sold, salaš, then day 2 with 
   expect(await page.evaluate(() => (window as unknown as Hooks).homeward.state().sheep.length)).toBe(26)
   // Progress survives a reload.
   await page.reload()
-  await expect(page.getByTestId('play')).toHaveText(/Den 2/)
+  await expect(page.getByTestId('continue')).toHaveText(/den 2/)
   expect(errors).toEqual([])
 })
 
@@ -122,5 +192,45 @@ test('tap the shepherd to select him, tap the ground and he walks there; tap a w
   })
   await page.mouse.click(wolfAt.x, wolfAt.y)
   await expect.poll(async () => page.evaluate(() => (window as unknown as TapHooks).homeward.state().wolves[0].state), { timeout: 6000 }).toMatch(/fleeing|waiting/)
+  expect(errors).toEqual([])
+})
+
+type WolfHooks = {
+  homeward: {
+    state: () => { time: number; length: number; shepherd: { chase: number }; wolves: { id: number; state: string; timer: number }[] }
+  }
+}
+
+test('a wolf warns 6–8 s ahead: edge arrow with a countdown, a red blip on the map; tap the arrow and the shepherd sprints at it', async ({ page }) => {
+  const errors = watchErrors(page)
+  await page.addInitScript(() => localStorage.clear())
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?lang=en&test')
+  await page.getByTestId('play').click()
+  await page.keyboard.down('ArrowUp')
+  await page.waitForTimeout(400)
+  await page.keyboard.up('ArrowUp')
+  // The map enlarges on a tap and shrinks on the next.
+  const small = (await page.getByTestId('minimap').boundingBox())!
+  await page.getByTestId('minimap').click()
+  await expect(page.getByTestId('minimap')).toHaveClass(/big/)
+  expect((await page.getByTestId('minimap').boundingBox())!.width).toBeGreaterThan(small.width * 2)
+  await page.evaluate(() => (document.querySelector('[data-testid="minimap"]') as HTMLButtonElement).click())
+  await expect(page.getByTestId('minimap')).not.toHaveClass(/big/)
+  await page.evaluate(() => {
+    const s = (window as unknown as WolfHooks).homeward.state()
+    s.time = s.length * 0.6 - 0.05
+  })
+  await expect.poll(async () => page.evaluate(() => (window as unknown as WolfHooks).homeward.state().wolves.length)).toBeGreaterThan(0)
+  const warning = await page.evaluate(() => (window as unknown as WolfHooks).homeward.state().wolves[0])
+  expect(warning.state).toBe('warning')
+  expect(warning.timer).toBeGreaterThan(5.5)
+  const marker = page.getByTestId('wolf-marker').first()
+  await expect(marker).toBeVisible()
+  await expect(marker).toHaveClass(/counting/)
+  const secs = Number(await marker.locator('.secs').textContent())
+  expect(secs).toBeGreaterThanOrEqual(6)
+  await marker.dispatchEvent('pointerdown')
+  await expect.poll(async () => page.evaluate(() => (window as unknown as WolfHooks).homeward.state().shepherd.chase)).toBe(0)
   expect(errors).toEqual([])
 })

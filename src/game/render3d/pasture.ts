@@ -65,7 +65,7 @@ export { loadCharacterModels } from './characters.ts'
 import { CharacterFactory, type CanineFigure, type CharacterModels, type ShepherdFigure } from './characters.ts'
 import { ShepherdRig, dogRig, rimMaterial, wolfRig, type CanineMode, type RimMaterial } from './rigs.ts'
 import { DOG_SCALE, SHEEP_SCALE, SHEPHERD_SCALE, WOLF_SCALE } from './scale.ts'
-import { barkTexture, eyesTexture, softDot, starTexture } from './textures.ts'
+import { barkTexture, eyesTexture, plusWoolTexture, softDot, starTexture } from './textures.ts'
 
 /** Texels per grass tile along each side: enough for flowers and noise, few enough to upload often. */
 const TEXELS = 4
@@ -123,7 +123,8 @@ function lightAt(f: number) {
 /** Texel colours are written straight into an sRGB texture, so they stay in sRGB (three's Color is linear). */
 const srgb = (hex: string) => new Color(hex).convertLinearToSRGB()
 const tmpA = new Color()
-const GRAZED = srgb('#d3c983')
+/** Grazed-down turf: darker, browner and short, so a grazed patch reads at a glance; it greens again as it regrows. */
+const GRAZED = srgb('#9a9152')
 const POOR = srgb('#93c566')
 const GOOD = srgb('#7fbc59')
 const LUSH = srgb('#5aa84b')
@@ -322,6 +323,10 @@ export class Pasture {
   private readonly smokeFrom = new Vector3()
   private readonly pendingBonks: { wolf: number; at: number }[] = []
   private readonly star: Texture = starTexture()
+  private readonly plusWool: Texture = plusWoolTexture()
+  /** Per sheep: seconds since its fleece last puffed up a step (drives the pop), and sheep waiting for a sparkle. */
+  private readonly woolPop = new Float32Array(MAX_SHEEP).fill(9)
+  private readonly pendingWool: number[] = []
   private readonly barkMap: Texture = barkTexture()
   private readonly phase = new Float32Array(MAX_SHEEP)
   private lastNow = 0
@@ -444,7 +449,7 @@ export class Pasture {
       this.puffs.push({ sprite, age: 1 })
       this.scene.add(sprite)
     }
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 28; i++) {
       const sprite = new Sprite(new SpriteMaterial({ map: this.dot, transparent: true, depthWrite: false, depthTest: false }))
       sprite.visible = false
       sprite.renderOrder = 5
@@ -489,7 +494,7 @@ export class Pasture {
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
     // Portrait sees a narrow strip: a wider lens keeps the flock and its edges in view.
-    this.camera.fov = width < height ? 50 : 38
+    this.camera.fov = width < height ? 56 : 40
     this.camera.updateProjectionMatrix()
   }
 
@@ -881,8 +886,9 @@ export class Pasture {
   aim(view: CameraView, portrait: boolean, zoom = 1, pitch = 0.98): void {
     const W = this.valley?.width ?? 120
     const L = this.valley?.length ?? 200
-    // Close enough that every figure reads at a glance on a phone; the player can pinch or scroll out.
-    const distance = (portrait ? 28 : 33) * zoom
+    // v4: far enough back to see where the shepherd is going, the meadows and the forest edges; the figures are
+    // drawn larger (scale.ts) so they still read on a phone. The player can pinch or scroll.
+    const distance = (portrait ? 46 : 48) * zoom
     const tx = view.x - W / 2
     const tz = view.y - L / 2
     this.camera.position.set(tx, Math.cos(pitch) * distance, tz + Math.sin(pitch) * distance)
@@ -898,6 +904,12 @@ export class Pasture {
     slot.age = 0
     slot.sprite.position.set(x - W / 2, height, y - L / 2)
     slot.sprite.visible = true
+  }
+
+  /** A sheep's fleece grew a step: it pops bigger and a '+wool' sparkle rises over it. */
+  woolUp(sheep: number): void {
+    if (sheep < MAX_SHEEP) this.woolPop[sheep] = 0
+    this.pendingWool.push(sheep)
   }
 
   /** The crook is on its way down: the impact shows when it lands, a moment after the logic's hit. */
@@ -997,8 +1009,12 @@ export class Pasture {
       const speed = Math.hypot(s.vx, s.vy)
       this.phase[s.id] += dt * (2 + speed * 3.4)
       const ph = this.phase[s.id]
-      // Up to a full fleece the sheep swell fast; the alpine meadow's extra wool adds a little more.
-      const size = (0.72 + Math.min(1, s.wool) * 0.42 + Math.max(0, s.wool - 1) * 0.3) * SHEEP_SCALE
+      // The fleece grows in visible steps (quarters of a full coat), each with a little pop; the alpine
+      // meadow's extra wool adds a little more.
+      const shown = Math.floor(s.wool * 4 + 1e-6) / 4
+      this.woolPop[s.id] += dt
+      const pop = reduceMotion ? 0 : this.woolPop[s.id] < 0.45 ? Math.sin((this.woolPop[s.id] / 0.45) * Math.PI) * 0.18 : 0
+      const size = (0.66 + Math.min(1, shown) * 0.5 + Math.max(0, shown - 1) * 0.35) * SHEEP_SCALE * (1 + pop)
       const bob = reduceMotion ? 0 : Math.abs(Math.sin(ph)) * Math.min(0.12, speed * 0.04)
       const hip = 0.42 * SHEEP_SCALE
       const bodyY = hip + 0.32 * size + bob
@@ -1010,7 +1026,7 @@ export class Pasture {
       tilt.setFromAxisAngle(new Vector3(1, 0, 0), reduceMotion ? 0 : Math.sin(ph) * Math.min(0.08, speed * 0.03))
       m.compose(pos.set(x, bodyY, z), q.clone().multiply(tilt), scl.set(size, size * 0.92, size))
       this.fleece.setMatrixAt(n, m)
-      this.fleece.setColorAt(n, tint.copy(SHORN).lerp(FULL, Math.min(1, s.wool)))
+      this.fleece.setColorAt(n, tint.copy(SHORN).lerp(FULL, Math.min(1, shown)))
       // Head: down in the grass while grazing, looking round when standing, steady when walking.
       const graze = s.grazing ? 1 : 0
       const cos = Math.cos(s.heading)
@@ -1188,6 +1204,14 @@ export class Pasture {
       this.spawnFx(this.star, '#ffffff', head.clone().add(new Vector3(0, 0.5, 0)), 0.3, 0.8, 1.6, 0.6)
       this.spawnFx(this.dot, '#efe6d2', head.clone().setY(0.4), 0.7, 1.5, 2.5, 0.6)
       this.spawnFx(this.star, '#ffe07a', head.clone().add(new Vector3(0, 0.7, 0)), 0.6, 0.5, 0.2, 1.1)
+    }
+    // '+wool' sparkles over sheep whose fleece just grew.
+    for (const id of this.pendingWool.splice(0)) {
+      const s = state.sheep[id]
+      if (!s || s.state === 'gone') continue
+      const at = new Vector3(s.x - W / 2, 2.2 * SHEEP_SCALE, s.y - L / 2)
+      this.spawnFx(this.plusWool, '#ffffff', at, 0.9, 1.3, 0.5, 2.2)
+      if (!reduceMotion) this.spawnFx(this.star, '#fff3b0', at.clone().add(new Vector3(0, -0.4, 0)), 0.4, 0.6, 1.4, 0.8)
     }
     for (const e of this.fx) {
       if (e.age >= e.life) continue

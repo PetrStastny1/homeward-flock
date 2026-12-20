@@ -1,8 +1,9 @@
 /**
  * How much larger than life-size the figures are drawn, so each reads at a glance on a phone at the default
  * camera. Visual only: the logic's radii and reaches do not change. The app uses these for tap hit tests.
+ * v4: larger again, because the camera pulled back (46 m in portrait, was 28) to show the way ahead.
  */
-export const SHEEP_SCALE = 1.3
-export const SHEPHERD_SCALE = 1.35
-export const DOG_SCALE = 1.5
-export const WOLF_SCALE = 1.8
+export const SHEEP_SCALE = 1.6
+export const SHEPHERD_SCALE = 1.95
+export const DOG_SCALE = 2
+export const WOLF_SCALE = 2.4

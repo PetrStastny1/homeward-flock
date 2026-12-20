@@ -29,6 +29,13 @@ export const ICONS = {
   hut: svg('<path d="M6 24L24 8l18 16" fill="#6e4a2a" stroke="#3b2c20" stroke-width="3" stroke-linejoin="round"/><path d="M11 22h26v18H11z" fill="#c88b4f" stroke="#3b2c20" stroke-width="3"/><path d="M21 30h6v10h-6z" fill="#5e3b1c"/>'),
   check: svg('<path d="M10 25l9 9 19-20" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>'),
   hand: svg('<path d="M20 44c-5-4-9-10-11-14-1-3 2-5 4-3l5 5V10a3 3 0 0 1 6 0v12-3a3 3 0 0 1 6 0v3-1a3 3 0 0 1 6 0v3a3 3 0 0 1 6 0v9c0 6-3 10-7 11z" fill="#fff8ea" stroke="#3b2c20" stroke-width="2.5" stroke-linejoin="round"/>'),
+  gear: svg('<path d="M21 4h6l1 5 4 2 4-3 4 4-3 4 2 4 5 1v6l-5 1-2 4 3 4-4 4-4-3-4 2-1 5h-6l-1-5-4-2-4 3-4-4 3-4-2-4-5-1v-6l5-1 2-4-3-4 4-4 4 3 4-2z" fill="currentColor"/><circle cx="24" cy="24" r="7" fill="var(--linen, #fff7e8)"/>'),
+  exit: svg('<path d="M20 8H10v32h10" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 24h20M34 15l9 9-9 9" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>'),
+  music: svg('<path d="M18 36V12l22-5v24" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/><circle cx="13" cy="36" r="6" fill="currentColor"/><circle cx="35" cy="31" r="6" fill="currentColor"/>'),
+  camera: svg('<path d="M6 16h9l3-5h12l3 5h9v22H6z" fill="currentColor"/><circle cx="24" cy="26" r="7" fill="var(--linen, #fff7e8)"/>'),
+  motion: svg('<path d="M6 30c6-12 12-12 18 0s12 12 18 0" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>'),
+  globe: svg('<circle cx="24" cy="24" r="17" fill="none" stroke="currentColor" stroke-width="4"/><path d="M7 24h34M24 7c-8 9-8 25 0 34M24 7c8 9 8 25 0 34" fill="none" stroke="currentColor" stroke-width="3"/>'),
+  pen: svg('<path d="M6 40V18l18-10 18 10v22" fill="#c88b4f" stroke="#3b2c20" stroke-width="3" stroke-linejoin="round"/><path d="M12 40V26h24v14" fill="none" stroke="#3b2c20" stroke-width="3"/><path d="M12 32h24" stroke="#3b2c20" stroke-width="3"/>'),
   arrow: svg('<path d="M24 6l14 18h-8v18H18V24h-8z" fill="currentColor"/>'),
 } as const
 

@@ -75,3 +75,40 @@ export function barkTexture(): CanvasTexture {
   t.colorSpace = SRGBColorSpace
   return t
 }
+
+/** A gold '+' with a little wool ball: a sheep's fleece just grew a step. */
+export function plusWoolTexture(): CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = c.height = 96
+  const ctx = c.getContext('2d')!
+  ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
+  // The '+'.
+  ctx.strokeStyle = '#5e3b1c'
+  ctx.lineWidth = 16
+  ctx.beginPath()
+  ctx.moveTo(26, 12)
+  ctx.lineTo(26, 48)
+  ctx.moveTo(8, 30)
+  ctx.lineTo(44, 30)
+  ctx.stroke()
+  ctx.strokeStyle = '#ffd23c'
+  ctx.lineWidth = 9
+  ctx.stroke()
+  // The wool ball.
+  for (const [x, y, r] of [[56, 62, 15], [72, 52, 16], [80, 70, 14], [64, 76, 13]] as const) {
+    ctx.fillStyle = '#5e3b1c'
+    ctx.beginPath()
+    ctx.arc(x, y, r + 3, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  for (const [x, y, r] of [[56, 62, 15], [72, 52, 16], [80, 70, 14], [64, 76, 13]] as const) {
+    ctx.fillStyle = '#fffaf0'
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  const t = new CanvasTexture(c)
+  t.colorSpace = SRGBColorSpace
+  return t
+}

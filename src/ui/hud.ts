@@ -1,10 +1,12 @@
-import { DUSK_AT, GOLDEN_AT, NIGHT_GRACE, WHISTLE_COOLDOWN, WOOL_PRICE } from '../game/logic/config.ts'
+import { DUSK_AT, GOLDEN_AT, NIGHT_GRACE, SHEARS_BONUS, WHISTLE_COOLDOWN, WOOL_CAP, WOOL_PRICE } from '../game/logic/config.ts'
 import { dayFraction, homeward, type DayState } from '../game/logic/day.ts'
 import type { Pasture } from '../game/render3d/pasture.ts'
 import { t } from '../i18n/i18n.ts'
 import { icon } from './icons.ts'
+import { Minimap } from './minimap.ts'
+import { wolfEta } from '../game/logic/wolves.ts'
 
-const ARC = { cx: 84, cy: 68, r: 66 }
+const ARC = { cx: 70, cy: 60, r: 54 }
 
 function arcPoint(f: number): { x: number; y: number } {
   const a = Math.PI * (1 - f)
@@ -29,10 +31,23 @@ export class Hud {
   readonly root: HTMLElement
   readonly whistle: HTMLButtonElement
   readonly pause: HTMLButtonElement
+  readonly minimap = new Minimap()
+  /** A tap on a wolf's edge marker: the shepherd sprints at that wolf. */
+  onWolfTap: ((wolf: number) => void) | null = null
+  /** Coins in the purse before today, and whether the shears add to each fleece. */
+  wallet = 0
+  shears = false
   private readonly sunDot: SVGCircleElement
   private readonly sheepCount: HTMLElement
+  private readonly homeCount: HTMLElement
   private readonly woolCount: HTMLElement
+  private readonly coinCount: HTMLElement
+  private readonly woolFill: HTMLElement
+  private readonly woolBar: HTMLElement
   private readonly sheepChip: HTMLElement
+  private readonly labelled: { node: Element; key: Parameters<typeof t>[0]; attr: string }[] = []
+  /** Seconds to the flock when each wolf's warning began: the full countdown ring. */
+  private readonly etaStart = new Map<number, number>()
   private readonly markers: HTMLElement
   private readonly wolfMarkers: HTMLElement[] = []
   private readonly homeMarker: HTMLElement
@@ -41,7 +56,10 @@ export class Hud {
   private readonly keyboard: boolean
   private readonly keysHint: HTMLElement | null = null
   private shownSheep = -1
+  private shownHome = -1
   private shownWool = -1
+  private shownCoins = -1
+  private shownFill = -1
 
   constructor(root: HTMLElement, keyboard: boolean) {
     this.root = root
@@ -51,25 +69,53 @@ export class Hud {
     top.className = 'hud-top'
     const chips = document.createElement('div')
     chips.className = 'chips'
+    // Coins: the purse plus what today's fleece will sell for.
+    const coinChip = document.createElement('div')
+    coinChip.className = 'chip'
+    this.label(coinChip, 'coins')
+    this.coinCount = document.createElement('span')
+    this.coinCount.dataset.testid = 'coins'
+    coinChip.append(icon('coin'), this.coinCount)
+    // Sheep: out with the shepherd, and home in the pen.
     this.sheepChip = document.createElement('div')
-    this.sheepChip.className = 'chip'
-    this.sheepChip.setAttribute('aria-label', t('sheepOut'))
+    this.sheepChip.className = 'chip sheep-chip'
+    this.label(this.sheepChip, 'sheepOut')
     this.sheepCount = document.createElement('span')
     this.sheepCount.dataset.testid = 'sheep-count'
-    this.sheepChip.append(icon('sheep'), this.sheepCount)
+    const homeIcon = icon('pen')
+    homeIcon.classList.add('small')
+    this.homeCount = document.createElement('span')
+    this.homeCount.dataset.testid = 'home-count-live'
+    this.label(this.homeCount, 'sheepHome')
+    this.sheepChip.append(icon('sheep'), this.sheepCount, homeIcon, this.homeCount)
+    // Wool today, and the flock's fleece bar filling 0 … 100 %.
     const woolChip = document.createElement('div')
-    woolChip.className = 'chip'
+    woolChip.className = 'chip wool-chip'
+    this.label(woolChip, 'woolToday')
     this.woolCount = document.createElement('span')
     this.woolCount.dataset.testid = 'wool-value'
-    woolChip.append(icon('coin'), this.woolCount)
-    chips.append(this.sheepChip, woolChip)
+    this.woolBar = document.createElement('div')
+    this.woolBar.className = 'wool-bar'
+    this.woolBar.setAttribute('role', 'progressbar')
+    this.woolBar.setAttribute('aria-valuemin', '0')
+    this.woolBar.setAttribute('aria-valuemax', '100')
+    this.label(this.woolBar, 'fleece')
+    this.woolBar.dataset.testid = 'wool-bar'
+    this.woolFill = document.createElement('div')
+    this.woolFill.className = 'wool-fill'
+    this.woolBar.append(this.woolFill)
+    const woolText = document.createElement('div')
+    woolText.className = 'wool-text'
+    woolText.append(this.woolCount, this.woolBar)
+    woolChip.append(icon('wool'), woolText)
+    chips.append(coinChip, this.sheepChip, woolChip)
 
     const svgNs = 'http://www.w3.org/2000/svg'
     const sun = document.createElementNS(svgNs, 'svg')
-    sun.setAttribute('viewBox', '0 0 168 74')
+    sun.setAttribute('viewBox', '0 0 140 66')
     sun.setAttribute('class', 'sun-arc')
     sun.setAttribute('role', 'img')
-    sun.setAttribute('aria-label', t('sunArc'))
+    this.label(sun, 'sunArc')
     const band = (from: number, to: number, colour: string) => {
       const p = document.createElementNS(svgNs, 'path')
       p.setAttribute('d', arcPath(from, to))
@@ -92,15 +138,18 @@ export class Hud {
     this.pause = document.createElement('button')
     this.pause.type = 'button'
     this.pause.className = 'round-button'
-    this.pause.setAttribute('aria-label', t('pause'))
+    this.label(this.pause, 'menu')
     this.pause.dataset.testid = 'pause-button'
     this.pause.append(icon('pause'))
-    top.append(chips, sun, this.pause)
+    const corner = document.createElement('div')
+    corner.className = 'corner'
+    corner.append(this.pause, this.minimap.root)
+    top.append(chips, sun, corner)
 
     this.whistle = document.createElement('button')
     this.whistle.type = 'button'
     this.whistle.className = 'whistle'
-    this.whistle.setAttribute('aria-label', t('whistle'))
+    this.label(this.whistle, 'whistle')
     this.whistle.dataset.testid = 'whistle'
     const face = document.createElement('span')
     face.className = 'whistle-face'
@@ -126,6 +175,20 @@ export class Hud {
     }
   }
 
+  /** An accessible name that follows the language. */
+  private label(node: Element, key: Parameters<typeof t>[0], attr = 'aria-label'): void {
+    node.setAttribute(attr, t(key))
+    this.labelled.push({ node, key, attr })
+  }
+
+  /** After a language change in the settings. */
+  relabel(): void {
+    for (const l of this.labelled) l.node.setAttribute(l.attr, t(l.key))
+    this.hintText.data = ''
+    if (this.keysHint) this.keysHint.textContent = t('hintKeys')
+    this.minimap.root.setAttribute('aria-label', t('map'))
+  }
+
   private marker(kind: 'wolf' | 'home', iconName: 'wolfHead' | 'lantern'): HTMLElement {
     const m = document.createElement('div')
     m.className = `marker ${kind}`
@@ -133,6 +196,18 @@ export class Hud {
     pointer.className = 'pointer'
     pointer.append(icon('arrow'))
     m.append(icon(iconName), pointer)
+    if (kind === 'wolf') {
+      // The countdown ring: how long until this wolf reaches the flock.
+      m.insertAdjacentHTML('beforeend', '<svg class="countdown" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" pathLength="100"/></svg><span class="secs"></span>')
+      m.dataset.testid = 'wolf-marker'
+      this.label(m, 'tapWolf')
+      m.setAttribute('role', 'button')
+      m.addEventListener('pointerdown', (e) => {
+        e.stopPropagation()
+        const id = Number(m.dataset.wolf)
+        if (Number.isFinite(id)) this.onWolfTap?.(id)
+      })
+    }
     m.hidden = true
     this.markers.append(m)
     return m
@@ -152,35 +227,73 @@ export class Hud {
     // The corner reminder takes over from the big hint once the day is under way.
     if (this.keysHint) this.keysHint.hidden = !state.started
 
-    const withUs = state.sheep.filter((s) => s.state === 'out' || s.state === 'penned').length
-    if (withUs !== this.shownSheep) {
+    let out = 0
+    let home = 0
+    let wool = 0
+    for (const s of state.sheep) {
+      if (s.state === 'out') out++
+      else if (s.state === 'penned') home++
+      if (s.state === 'out' || s.state === 'penned') wool += s.wool
+    }
+    const withUs = out + home
+    if (withUs !== this.shownSheep || home !== this.shownHome) {
       if (this.shownSheep > withUs) {
         this.sheepChip.classList.remove('bump')
         void this.sheepChip.offsetWidth
         this.sheepChip.classList.add('bump')
       }
       this.shownSheep = withUs
-      this.sheepCount.textContent = `${withUs}/${state.sheep.length}`
+      this.shownHome = home
+      this.sheepCount.textContent = `${out}`
+      this.homeCount.textContent = `${home}`
+      this.sheepChip.setAttribute('aria-label', `${t('sheepOut')}: ${out}, ${t('sheepHome')}: ${home} / ${state.sheep.length}`)
     }
-    let wool = 0
-    for (const s of state.sheep) if (s.state === 'out' || s.state === 'penned') wool += s.wool
-    const value = Math.round(wool * WOOL_PRICE)
-    if (value !== this.shownWool) {
-      this.shownWool = value
-      this.woolCount.textContent = `${value}`
+    const woolTenths = Math.round(wool * 10)
+    if (woolTenths !== this.shownWool) {
+      this.shownWool = woolTenths
+      this.woolCount.textContent = (woolTenths / 10).toFixed(1)
+    }
+    // The fleece bar: how full the flock's coats are, on average, of a full fleece.
+    const fill = Math.round((Math.min(1, wool / Math.max(1, state.sheep.length * WOOL_CAP)) * 100))
+    if (fill !== this.shownFill) {
+      this.shownFill = fill
+      this.woolFill.style.width = `${fill}%`
+      this.woolBar.setAttribute('aria-valuenow', `${fill}`)
+      this.woolBar.classList.toggle('full', fill >= 100)
+    }
+    const coins = this.wallet + Math.round(wool * WOOL_PRICE * (this.shears ? SHEARS_BONUS : 1))
+    if (coins !== this.shownCoins) {
+      if (coins > this.shownCoins && this.shownCoins >= 0) {
+        this.coinCount.parentElement!.classList.remove('tick')
+        void this.coinCount.offsetWidth
+        this.coinCount.parentElement!.classList.add('tick')
+      }
+      this.shownCoins = coins
+      this.coinCount.textContent = `${coins}`
     }
     const cooling = state.whistle.cooldown > 0
     this.whistle.style.setProperty('--ready', `${1 - state.whistle.cooldown / WHISTLE_COOLDOWN}`)
     this.whistle.toggleAttribute('data-cooling', cooling)
 
-    // Wolves: a ring round the eyes in the woods, a red wolf-head marker at the edge when off screen.
+    // Wolves: a red wolf-head arrow at the edge with a countdown ring (seconds to the flock); on screen a ring round it.
     state.wolves.forEach((wolf, i) => {
       while (this.wolfMarkers.length <= i) this.wolfMarkers.push(this.marker('wolf', 'wolfHead'))
       const m = this.wolfMarkers[i]
+      m.dataset.wolf = `${wolf.id}`
       if (wolf.state !== 'warning' && wolf.state !== 'stalking' && wolf.state !== 'herding') {
         m.hidden = true
+        this.etaStart.delete(wolf.id)
         return
       }
+      const eta = wolfEta(state, wolf)
+      if (Number.isFinite(eta)) {
+        if (!this.etaStart.has(wolf.id) || eta > this.etaStart.get(wolf.id)!) this.etaStart.set(wolf.id, Math.max(eta, 1))
+        const share = Math.max(0, Math.min(1, eta / this.etaStart.get(wolf.id)!))
+        m.querySelector<SVGCircleElement>('.countdown circle')!.style.strokeDasharray = `${(share * 100).toFixed(1)} 100`
+        m.querySelector('.secs')!.textContent = `${Math.ceil(eta)}`
+      }
+      m.classList.toggle('counting', Number.isFinite(eta))
+      m.classList.toggle('warning', wolf.state === 'warning')
       // A sheep being driven off gets a red ring: the few seconds to go and fetch it.
       m.classList.toggle('herding', wolf.state === 'herding')
       // Zoomed far out a wolf is only a few pixels tall: then a wolf-head badge sits over it too.
@@ -188,7 +301,7 @@ export class Hud {
       const head = pasture.toScreen(wolf.x, wolf.y, width, height, 2)
       const tiny = Math.abs(feet.y - head.y) < TINY_WOLF_PX
       m.classList.toggle('tiny', tiny)
-      this.place(m, tiny ? head : pasture.toScreen(wolf.x, wolf.y, width, height, 1), width, height, wolf.state !== 'stalking' || tiny)
+      this.place(m, tiny ? head : pasture.toScreen(wolf.x, wolf.y, width, height, 1), width, height, true)
     })
     const late = homeward(state)
     if (f >= GOLDEN_AT || late !== 'ok') {
@@ -201,11 +314,11 @@ export class Hud {
   /** On screen: a ring at the point (only for `ring`). Off screen: a marker clamped to the edge, its arrow pointing out. */
   private place(m: HTMLElement, at: { x: number; y: number; behind: boolean }, width: number, height: number, ring: boolean): void {
     const pad = 44
-    const top = 120
-    // Bottom edge sits above the whistle button.
-    const bottom = height - 130
+    // Below the chips and the map, above the whistle button.
+    const top = 190
+    const bottom = height - 140
     // On screen means the wolf itself can be seen: the marker steps in only when it really cannot.
-    const on = !at.behind && at.x > 8 && at.x < width - 8 && at.y > 70 && at.y < height - 16
+    const on = !at.behind && at.x > 8 && at.x < width - 8 && at.y > 170 && at.y < height - 16
     m.classList.toggle('onscreen', on)
     if (on && !ring) {
       m.hidden = true

@@ -13,12 +13,25 @@ body { font-family: var(--font); color: var(--ink); -webkit-user-select: none; u
 
 /* ---------- HUD ---------- */
 .hud-top { position: absolute; top: max(var(--space-3), env(safe-area-inset-top)); left: var(--space-3); right: var(--space-3); display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
-.chips { display: flex; flex-direction: column; gap: var(--space-2); }
-.chip { display: inline-flex; align-items: center; gap: var(--space-2); padding: 4px 12px 4px 6px; border-radius: 999px; background: rgba(255, 247, 232, 0.92); box-shadow: 0 3px 0 rgba(58, 42, 28, 0.25); font-weight: 800; font-size: var(--text-m); min-width: 76px; }
-.chip .icon { width: 30px; height: 30px; }
+.chips { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 5px; border-radius: 999px; background: rgba(255, 247, 232, 0.92); box-shadow: 0 3px 0 rgba(58, 42, 28, 0.25); font-weight: 800; font-size: var(--text-m); min-width: 72px; font-variant-numeric: tabular-nums; }
+.chip .icon { width: 28px; height: 28px; }
+.chip .icon.small { width: 22px; height: 22px; margin-left: 4px; }
+.chip.tick { animation: bump 260ms var(--ease); }
+.wool-chip { padding-right: 8px; }
+.wool-text { display: grid; gap: 2px; line-height: 1; }
+.wool-bar { width: 74px; height: 9px; border-radius: 99px; background: rgba(58, 42, 28, 0.22); overflow: hidden; }
+.wool-fill { height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, var(--linen-deep), #fff 60%, var(--gold)); box-shadow: inset 0 -2px 0 rgba(58, 42, 28, 0.18); transition: width var(--slow) var(--ease); }
+.wool-bar.full .wool-fill { background: var(--gold); }
+.corner { display: grid; justify-items: end; gap: var(--space-2); }
+/* The corner map: tap to enlarge; on the big map a tap sends the shepherd there. */
+.minimap { pointer-events: auto; padding: 0; border: 3px solid var(--linen); border-radius: 12px; width: 96px; height: 125px; background: #4c7a3c; box-shadow: var(--shadow); overflow: hidden; cursor: pointer; transition: width var(--fast), height var(--fast); }
+.minimap canvas { display: block; width: 100%; height: 100%; }
+.minimap.big { position: fixed; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(86vw, 62vh); height: calc(min(86vw, 62vh) * 1.3); border-width: 5px; border-radius: var(--radius); }
+.minimap:focus-visible { outline: 4px solid var(--gold); outline-offset: 3px; }
 .chip.bump { animation: bump 260ms var(--ease); }
 @keyframes bump { 40% { transform: scale(1.18); } }
-.sun-arc { width: 168px; height: 74px; filter: drop-shadow(0 3px 0 rgba(58, 42, 28, 0.22)); }
+.sun-arc { width: 140px; height: 66px; filter: drop-shadow(0 3px 0 rgba(58, 42, 28, 0.22)); }
 .round-button { pointer-events: auto; width: 52px; height: 52px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--linen); color: var(--ink); box-shadow: 0 4px 0 rgba(58, 42, 28, 0.3); cursor: pointer; }
 .round-button .icon { width: 26px; height: 26px; }
 .round-button:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(58, 42, 28, 0.3); }
@@ -32,9 +45,16 @@ body { font-family: var(--font); color: var(--ink); -webkit-user-select: none; u
 /* Edge markers: wolves (a red wolf head) and home (lantern). */
 .marker { position: absolute; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; display: grid; place-items: center; box-shadow: var(--shadow); }
 .marker .icon { width: 34px; height: 34px; }
-.marker .pointer { position: absolute; inset: -12px; display: grid; justify-items: center; align-items: start; }
+.marker .pointer { position: absolute; inset: -24px; display: grid; justify-items: center; align-items: start; }
 .marker .pointer .icon { width: 18px; height: 18px; }
-.marker.wolf { background: var(--enemy); color: var(--enemy); animation: pulse 0.5s ease-in-out infinite alternate; }
+.marker.wolf { background: var(--enemy); color: var(--enemy); animation: pulse 0.5s ease-in-out infinite alternate; pointer-events: auto; cursor: pointer; }
+/* The countdown ring round a coming wolf: seconds until it reaches the flock. */
+.marker .countdown { position: absolute; inset: -9px; width: calc(100% + 18px); height: calc(100% + 18px); transform: rotate(-90deg); overflow: visible; display: none; }
+.marker .countdown circle { fill: none; stroke: #fff4d2; stroke-width: 6; stroke-linecap: round; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.5)); }
+.marker .secs { position: absolute; right: -14px; bottom: -12px; min-width: 26px; height: 26px; padding: 0 5px; border-radius: 13px; background: var(--linen); color: var(--enemy); font-weight: 900; font-size: 16px; line-height: 26px; text-align: center; box-shadow: 0 2px 0 rgba(58, 42, 28, 0.3); display: none; }
+.marker.wolf.counting .countdown, .marker.wolf.counting .secs { display: block; }
+.marker.wolf.counting.onscreen .countdown circle { stroke: var(--enemy-bright); }
+.marker.wolf.warning:not(.onscreen) { animation-duration: 0.3s; }
 .marker.wolf.herding { background: var(--danger); }
 .marker.wolf.herding.onscreen { background: transparent; border-color: var(--danger); border-width: 6px; }
 .marker.wolf .icon { width: 40px; height: 40px; }
@@ -52,6 +72,8 @@ body { font-family: var(--font); color: var(--ink); -webkit-user-select: none; u
 .hint .icon { width: 64px; height: 64px; animation: tap 1.2s ease-in-out infinite; }
 @keyframes tap { 0%, 100% { transform: translate(0, 0) scale(1); } 40% { transform: translate(0, -14px) scale(1); } 55% { transform: translate(0, 0) scale(0.86); } }
 @media (prefers-reduced-motion: reduce) { .hint .icon, .marker.wolf, .marker.home.late { animation: none; } }
+.reduce-motion .hint .icon, .reduce-motion .marker.wolf, .reduce-motion .marker.home.late, .reduce-motion .chip.bump, .reduce-motion .chip.tick, .reduce-motion .intro { animation: none !important; }
+.reduce-motion .intro { opacity: 0; }
 
 /* ---------- Screens ---------- */
 .screen { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--space-4); pointer-events: auto; }
@@ -102,3 +124,24 @@ h2 { font-size: var(--text-l); }
 .intro .row { margin-top: var(--space-3); font-size: var(--text-l); font-weight: 900; align-items: center; }
 .intro .icon { width: 44px; height: 44px; }
 @keyframes intro { 0% { opacity: 0; transform: scale(0.8); } 15% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Menus: chunky stacked buttons. */
+.menu-stack { width: min(320px, 100%); margin-inline: auto; }
+.menu-stack .button { width: 100%; min-width: 0; }
+.panel.sheet h2 + .note { margin-top: 2px; }
+.settings { display: grid; gap: var(--space-3); margin: var(--space-4) 0 var(--space-5); text-align: left; }
+.setting { display: grid; grid-template-columns: 34px 1fr; grid-template-rows: auto auto; column-gap: var(--space-2); row-gap: 6px; align-items: center; padding: var(--space-3); background: #fff; border-radius: var(--radius); box-shadow: 0 3px 0 var(--linen-deep); }
+.setting .icon { width: 30px; height: 30px; color: var(--wood-dark); }
+.setting-label { font-weight: 900; font-size: var(--text-m); }
+.setting .slider, .setting .segmented { grid-column: 1 / -1; }
+.slider { -webkit-appearance: none; appearance: none; width: 100%; height: 34px; background: transparent; pointer-events: auto; touch-action: pan-x; }
+.slider::-webkit-slider-runnable-track { height: 14px; border-radius: 99px; background: linear-gradient(90deg, var(--meadow) var(--fill, 50%), var(--linen-deep) var(--fill, 50%)); box-shadow: inset 0 2px 0 rgba(58, 42, 28, 0.15); }
+.slider::-moz-range-track { height: 14px; border-radius: 99px; background: linear-gradient(90deg, var(--meadow) var(--fill, 50%), var(--linen-deep) var(--fill, 50%)); }
+.slider::-webkit-slider-thumb { -webkit-appearance: none; width: 32px; height: 32px; margin-top: -9px; border-radius: 50%; background: var(--folk-red); border: 4px solid var(--linen); box-shadow: 0 3px 0 var(--folk-red-dark); }
+.slider::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; background: var(--folk-red); border: 4px solid var(--linen); }
+.slider:focus-visible { outline: 4px solid var(--gold); outline-offset: 2px; border-radius: 99px; }
+.segmented { display: flex; gap: 6px; }
+.segment { flex: 1; min-height: 46px; border: 0; border-radius: 14px; font: inherit; font-weight: 900; font-size: var(--text-s); color: var(--ink); background: var(--linen-deep); box-shadow: 0 4px 0 rgba(58, 42, 28, 0.2); cursor: pointer; pointer-events: auto; }
+.segment[aria-checked='true'] { background: var(--meadow); color: #fff; box-shadow: 0 4px 0 var(--meadow-dark); }
+.segment:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(58, 42, 28, 0.2); }
+.segment:focus-visible { outline: 4px solid var(--gold); outline-offset: 2px; }

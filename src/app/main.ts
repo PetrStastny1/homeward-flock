@@ -4,14 +4,15 @@ import { STEP, recipeForDay, type UpgradeId } from '../game/logic/config.ts'
 import { NO_INPUT, advance, createDay, dayFraction, type DayEvent, type DayInput, type DayState } from '../game/logic/day.ts'
 import { buyUpgrade, completeDay, lambsAfter, NEW_PROGRESS } from '../game/logic/economy.ts'
 import { Sound } from '../game/feedback/audio.ts'
-import { loadSave, writeSave, type Saved } from '../game/storage/save.ts'
+import { loadSave, writeSave, type CameraZoom, type Saved } from '../game/storage/save.ts'
+import { restoreDay, snapshotDay } from '../game/logic/snapshot.ts'
 import type { Pasture } from '../game/render3d/pasture.ts'
 import { SHEPHERD_SCALE, WOLF_SCALE } from '../game/render3d/scale.ts'
 import { Hud } from '../ui/hud.ts'
-import { dayIntro, noWebglScreen, pauseScreen, resultScreen, shopScreen, titleScreen } from '../ui/screens.ts'
-import { currentLocale, detectLocale, setLocale } from '../i18n/i18n.ts'
+import { confirmScreen, dayIntro, noWebglScreen, pauseScreen, resultScreen, settingsScreen, shopScreen, titleScreen } from '../ui/screens.ts'
+import { currentLocale, detectLocale, setLocale, t } from '../i18n/i18n.ts'
 
-type Mode = 'title' | 'day' | 'paused' | 'ending' | 'results' | 'shop'
+type Mode = 'title' | 'day' | 'paused' | 'ending' | 'results' | 'shop' | 'settings'
 
 const params = new URLSearchParams(location.search)
 /** Frame-by-frame capture (store video, stepped-clock checks): the page draws only when told to. */
@@ -26,11 +27,20 @@ const canvas = document.querySelector<HTMLCanvasElement>('#world')!
 const hudRoot = document.querySelector<HTMLElement>('#hud')!
 const screen = document.querySelector<HTMLElement>('#screen')!
 const sound = new Sound()
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+const systemReducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
 let saved: Saved = loadSave()
 setLocale(saved.locale ?? detectLocale())
-sound.enabled = saved.sound
+sound.setVolumes(saved.settings.sfx, saved.settings.music)
+/** The player's choice wins; otherwise the system's. */
+function reduceMotion(): boolean {
+  return saved.settings.reduceMotion ?? systemReducedMotion.matches
+}
+function applyMotion(): void {
+  document.documentElement.classList.toggle('reduce-motion', reduceMotion())
+}
+applyMotion()
+const ZOOM_PRESETS: Record<CameraZoom, number> = { near: 0.8, normal: 1, far: 1.3 }
 
 let pasture: Pasture | null = null
 let mode: Mode = 'title'
@@ -44,8 +54,8 @@ let view = { x: day.shepherd.x, y: day.shepherd.y }
 let captureZoom = 1
 /** The player's zoom: pinch (touch) or scroll wheel and +/− (desktop); multiplies the camera distance. */
 let userZoom = 1
-const ZOOM_MIN = 0.72
-const ZOOM_MAX = 1.6
+const ZOOM_MIN = 0.6
+const ZOOM_MAX = 1.7
 function setZoom(z: number): void {
   userZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z))
 }
@@ -228,9 +238,23 @@ addEventListener('touchmove', (e) => e.target instanceof Element && e.target.clo
 const MOVE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyA', 'KeyS', 'KeyD'])
 addEventListener('keydown', (e) => {
   sound.unlock()
-  if (mode === 'day' && e.code === 'KeyP') {
-    pause()
-    return
+  // Esc or P: the menu, and back out of it.
+  if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (mode === 'day') {
+      e.preventDefault()
+      pause()
+      return
+    }
+    if (mode === 'paused') {
+      e.preventDefault()
+      resume()
+      return
+    }
+    if (mode === 'settings' && e.code === 'Escape') {
+      e.preventDefault()
+      settingsBack?.()
+      return
+    }
   }
   if (mode !== 'day') return
   if (MOVE_KEYS.has(e.code)) {
@@ -255,6 +279,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     sound.suspend()
     if (mode === 'day') pause()
+    else if (mode === 'paused') saveDay()
   } else sound.unlock()
 })
 addEventListener('resize', resize)
@@ -297,39 +322,102 @@ function show(node: HTMLElement | null): void {
 function goTitle(): void {
   mode = 'title'
   hudRoot.hidden = true
+  hud = null
   day = createAttract()
   attractBot = createThumbBot(3)
+  const canContinue = saved.progress.day > 1 || saved.dayInProgress !== null
   show(
-    titleScreen(saved.progress, saved.sound, {
-      play: startDay,
+    titleScreen(canContinue ? saved.progress.day : null, {
+      continue: canContinue ? continueGame : null,
       newGame: () => {
-        saved = { ...saved, progress: NEW_PROGRESS }
-        persist()
-        goTitle()
+        if (!canContinue) {
+          startDay()
+          return
+        }
+        show(
+          confirmScreen(t('startOver'), t('startOverText'), t('yesStartOver'), () => {
+            saved = { ...saved, progress: NEW_PROGRESS, dayInProgress: null }
+            persist()
+            startDay()
+          }, goTitle),
+        )
       },
-      toggleSound: () => {
-        saved = { ...saved, sound: !saved.sound }
-        sound.setEnabled(saved.sound)
-        persist()
-        goTitle()
-      },
-      toggleLanguage: () => {
-        const next = currentLocale() === 'cs' ? 'en' : 'cs'
-        setLocale(next)
-        saved = { ...saved, locale: next }
-        persist()
-        goTitle()
-      },
+      settings: () => openSettings(goTitle),
     }),
   )
 }
 
-function startDay(): void {
+/** Continue: the saved day where it was left, or the next day from morning. */
+function continueGame(): void {
+  const snap = saved.dayInProgress
+  const restored = snap ? restoreDay(snap) : null
+  if (restored && restored.day === saved.progress.day) startDay(restored)
+  else startDay()
+}
+
+/** Settings from the title or the pause menu; `back` returns there. */
+let settingsBack: (() => void) | null = null
+function openSettings(back: () => void): void {
+  const returnTo = mode
+  mode = 'settings'
+  settingsBack = () => {
+    settingsBack = null
+    mode = returnTo
+    back()
+  }
+  const update = (next: Partial<Saved['settings']>) => {
+    saved = { ...saved, settings: { ...saved.settings, ...next } }
+    sound.setVolumes(saved.settings.sfx, saved.settings.music)
+    applyMotion()
+    persist()
+  }
+  show(
+    settingsScreen(
+      { sfx: saved.settings.sfx, music: saved.settings.music, zoom: saved.settings.zoom, reduceMotion: reduceMotion(), locale: currentLocale() },
+      {
+        sfx: (v) => {
+          sound.unlock()
+          update({ sfx: v })
+          sound.bleat()
+        },
+        music: (v) => {
+          sound.unlock()
+          update({ music: v })
+        },
+        zoom: (z) => {
+          update({ zoom: z })
+          setZoom(ZOOM_PRESETS[z])
+        },
+        reduceMotion: (on) => update({ reduceMotion: on }),
+        locale: (l) => {
+          setLocale(l)
+          saved = { ...saved, locale: l }
+          persist()
+          // Redraw the sheet (and the HUD's labels) in the new language.
+          hud?.relabel()
+          const back2 = settingsBack!
+          settingsBack = null
+          mode = returnTo
+          openSettings(() => back2())
+        },
+        back: () => settingsBack?.(),
+      },
+    ),
+  )
+}
+
+/** Starts the day the progress is on, from morning, or resumes a restored one. */
+function startDay(resumed?: DayState): void {
   sound.unlock()
   sound.tap()
   const progress = saved.progress
-  day = createDay({ day: progress.day, seed: seedFor(progress.day), upgrades: progress.upgrades, sheep: forcedSheep })
+  day = resumed ?? createDay({ day: progress.day, seed: seedFor(progress.day), upgrades: progress.upgrades, sheep: forcedSheep })
+  if (!resumed && saved.dayInProgress) {
+    saved = { ...saved, dayInProgress: null }
+    persist()
+  }
   view = { x: day.shepherd.x, y: day.shepherd.y }
+  userZoom = ZOOM_PRESETS[saved.settings.zoom]
   mode = 'day'
   fingers.clear()
   steering = null
@@ -345,13 +433,45 @@ function startDay(): void {
     if (e.detail === 0) pendingWhistle = true
   })
   hud.pause.addEventListener('click', pause)
+  hud.wallet = progress.coins
+  hud.shears = progress.upgrades.includes('shears')
+  // The big map: a tap there sends the shepherd to that spot.
+  hud.minimap.onPick = (x, y) => {
+    if (mode !== 'day') return
+    pendingGoto = { x, y }
+    sound.tap()
+  }
+  // A tap on a wolf's edge arrow: the shepherd sprints at it.
+  hud.onWolfTap = (id) => {
+    if (mode !== 'day') return
+    sound.unlock()
+    pendingChase = id
+    sound.select()
+  }
   hudRoot.hidden = false
+  if (resumed) {
+    show(null)
+    return
+  }
   const recipe = recipeForDay(progress.day)
   show(dayIntro(progress.day, day.sheep.length, progress.day > 1 ? lambsAfter(progress.day - 1) : 0, recipe.wolves))
   const intro = screen.firstElementChild
   setTimeout(() => {
     if (screen.firstElementChild === intro) show(null)
   }, 2400)
+}
+
+/** Keeps the day in the save, so closing the tab or quitting loses nothing. */
+function saveDay(): void {
+  if (!day.started || day.result) return
+  saved = { ...saved, dayInProgress: snapshotDay(day) }
+  persist()
+}
+
+function resume(): void {
+  if (mode !== 'paused') return
+  mode = 'day'
+  show(null)
 }
 
 function pause(): void {
@@ -362,19 +482,23 @@ function pause(): void {
   pinchedFingers.clear()
   pinch = null
   steering = null
+  saveDay()
   show(
-    pauseScreen(saved.sound, {
-      resume: () => {
-        mode = 'day'
-        show(null)
-      },
-      restart: startDay,
-      toggleSound: () => {
-        saved = { ...saved, sound: !saved.sound }
-        sound.setEnabled(saved.sound)
+    pauseScreen(saved.progress.day, {
+      resume,
+      settings: () =>
+        openSettings(() => {
+          mode = 'day'
+          pause()
+        }),
+      restart: () => {
+        saved = { ...saved, dayInProgress: null }
         persist()
-        mode = 'day'
-        pause()
+        startDay()
+      },
+      quit: () => {
+        saveDay()
+        goTitle()
       },
     }),
   )
@@ -385,12 +509,12 @@ function showResults(): void {
   const shears = saved.progress.upgrades.includes('shears')
   const playedDay = saved.progress.day
   const done = completeDay(saved.progress, result)
-  saved = { ...saved, progress: done.progress }
+  saved = { ...saved, progress: done.progress, dayInProgress: null }
   persist()
   mode = 'results'
   hudRoot.hidden = true
   show(
-    resultScreen(result, done.earned, saved.progress, playedDay, shears, { next: startDay, shop: openShop }, (i) => {
+    resultScreen(result, done.earned, saved.progress, playedDay, shears, { next: () => startDay(), shop: openShop }, (i) => {
       if (i % 2 === 0) sound.bleat(1 + (i % 5) * 0.06)
       sound.coin(i % 8)
     }),
@@ -411,7 +535,7 @@ function openShop(): void {
         openShop()
       },
       // Back from the salaš: straight into the next day.
-      startDay,
+      () => startDay(),
     ),
   )
 }
@@ -425,9 +549,13 @@ function react(events: DayEvent[]): void {
         sound.bleat(0.9 + (e.sheep % 7) * 0.05)
         break
       case 'woolUp': {
+        // The fleece puffs up a step: a wool puff, a '+' sparkle and a soft tick.
         const s = day.sheep[e.sheep]
+        const stepNo = Math.floor(s.wool * 4)
         pasture?.puff(s.x, s.y, 2.2 + s.wool)
+        pasture?.woolUp(e.sheep)
         if (s.wool >= 0.99) sound.puff()
+        else sound.woolTick(stepNo)
         break
       }
       case 'bark':
@@ -445,7 +573,7 @@ function react(events: DayEvent[]): void {
         sound.bell()
         break
       case 'wolfWarn':
-        sound.growl()
+        sound.howl()
         break
       case 'bolt':
         sound.bleat(1.35)
@@ -493,6 +621,48 @@ function adaptResolution(realDt: number): void {
   }
 }
 
+/** Camera tilt while playing (radians from straight down): steeper than v3, so the way ahead and the meadows show. */
+const PLAY_PITCH = 0.82
+/** Extra zoom-out while a wolf is framed in, eased. */
+let frameZoom = 1
+
+/** The nearest wolf that is coming (warning, stalking or driving a sheep off), within reach of the flock. */
+function nearestThreat(): { x: number; y: number } | null {
+  let best: { x: number; y: number } | null = null
+  let bestD = 75
+  for (const w of day.wolves) {
+    if (w.state !== 'warning' && w.state !== 'stalking' && w.state !== 'herding') continue
+    const d = Math.hypot(w.x - day.flock.x, w.y - day.flock.y)
+    if (d < bestD) {
+      bestD = d
+      best = w
+    }
+  }
+  return best
+}
+
+function cameraGoal(portrait: boolean): { x: number; y: number; zoom: number } {
+  if (mode === 'title') return { x: day.flock.x, y: day.flock.y - 4, zoom: 1 }
+  if (mode === 'ending' || mode === 'results' || mode === 'shop') return { x: day.valley.home.x, y: day.valley.home.y - 10, zoom: 1 }
+  const sh = day.shepherd
+  const flock = day.flock.out > 0 ? day.flock : sh
+  // The shepherd sits a little below the middle, so more of the way ahead shows.
+  const ahead = portrait ? 4 : 2.5
+  const base = { x: sh.x + (flock.x - sh.x) * 0.35, y: sh.y + (flock.y - sh.y) * 0.35 - ahead }
+  const threat = nearestThreat()
+  if (!threat) return { ...base, zoom: 1 }
+  // Zoom out just enough that shepherd, flock and wolf fit (up to 1.6×), and lead towards the wolf only as far as
+  // keeps the shepherd and the whole flock on screen.
+  const fits = portrait ? 14 : 24
+  const own = Math.max(Math.hypot(sh.x - base.x, sh.y - base.y), Math.hypot(flock.x - base.x, flock.y - base.y) + day.flock.spread) + 3
+  const tx = threat.x - base.x
+  const ty = threat.y - base.y
+  const gap = Math.hypot(tx, ty) || 1
+  const zoom = Math.min(1.6, Math.max(1, (gap / 2 + own) / fits))
+  const lead = Math.min(gap / 2, Math.max(0, fits * zoom - own))
+  return { x: base.x + (tx / gap) * lead, y: base.y + (ty / gap) * lead, zoom }
+}
+
 function frame(now: number): void {
   const began = performance.now()
   const realDt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : STEP
@@ -519,31 +689,37 @@ function frame(now: number): void {
   frameCost.logicMs += performance.now() - logicStart
   frameCost.steps += Math.max(0, Math.round(day.time * 60) - stepsBefore)
   sound.setWind(dayFraction(day))
+  sound.music(mode === 'title' ? 0 : Math.max(0, (dayFraction(day) - 0.5) * 2))
 
-  // Camera: follows the shepherd, leaning a little towards the flock; on touch it sits so he is above the thumb.
+  // Camera: follows the shepherd, leaning towards the flock; when a wolf is about it frames the shepherd, the
+  // flock and the nearest wolf together, zooming out and leading towards the threat.
   const portrait = innerHeight > innerWidth
-  const touch = matchMedia('(pointer: coarse)').matches
-  const lean = 0.3
-  const goal =
-    mode === 'title'
-      ? { x: day.flock.x, y: day.flock.y - 4 }
-      : mode === 'ending' || mode === 'results' || mode === 'shop'
-        ? { x: day.valley.home.x, y: day.valley.home.y - 8 }
-        : { x: day.shepherd.x + (day.flock.x - day.shepherd.x) * lean, y: day.shepherd.y + (day.flock.y - day.shepherd.y) * lean - (touch || portrait ? 2.5 : 1.5) }
-  if (captureLook) Object.assign(goal, captureLook)
   const ease = 1 - Math.exp(-realDt * 3.2)
+  const goal = cameraGoal(portrait)
+  if (captureLook) Object.assign(goal, captureLook)
   view.x += (goal.x - view.x) * ease
   view.y += (goal.y - view.y) * ease
+  frameZoom += (goal.zoom - frameZoom) * (1 - Math.exp(-realDt * 1.6))
   if (pasture) {
     pasture.selected = selected && mode === 'day'
     if (!pasture.selected) pasture.hover = null
-    pasture.aim(view, portrait, (mode === 'title' ? 1.4 : userZoom) * captureZoom, mode === 'title' ? 1.12 : 0.98)
+    pasture.aim(view, portrait, (mode === 'title' ? 0.85 : userZoom * frameZoom) * captureZoom, mode === 'title' ? 1.12 : PLAY_PITCH)
     const renderStart = performance.now()
-    pasture.render(day, now / 1000, reducedMotion.matches)
+    pasture.render(day, now / 1000, reduceMotion())
     const hudStart = performance.now()
     frameCost.renderMs += hudStart - renderStart
     frameCost.drawMs += pasture.drawMs
-    if (hud && (mode === 'day' || mode === 'paused' || mode === 'ending')) hud.update(day, pasture, innerWidth, innerHeight, selected)
+    if (hud && (mode === 'day' || mode === 'paused' || mode === 'ending' || mode === 'settings')) {
+      hud.update(day, pasture, innerWidth, innerHeight, selected)
+      // The camera's footprint for the map; the far edge is cut at 70 m, where figures are too small to matter.
+      const clip = (p: { x: number; y: number } | null) => {
+        if (!p) return null
+        const d = Math.hypot(p.x - view.x, p.y - view.y)
+        return d > 70 ? { x: view.x + ((p.x - view.x) * 70) / d, y: view.y + ((p.y - view.y) * 70) / d } : p
+      }
+      const corners = [[0, 0], [innerWidth, 0], [innerWidth, innerHeight], [0, innerHeight]].map(([x, y]) => clip(pasture!.toWorld(x, y, innerWidth, innerHeight)))
+      hud.minimap.update(day, corners, now / 1000, reduceMotion())
+    }
     frameCost.hudMs += performance.now() - hudStart
   }
   frameCost.ms += performance.now() - began
@@ -570,6 +746,7 @@ async function boot(): Promise<void> {
     Object.assign(window, {
       homeward: {
         state: () => day,
+        saved: () => saved,
         mode: () => mode,
         frameCost,
         resetCost: () => Object.assign(frameCost, { ms: 0, frames: 0, logicMs: 0, steps: 0, renderMs: 0, drawMs: 0, hudMs: 0 }),
