@@ -989,7 +989,7 @@ export class Pasture {
     }
     // Drift centres: along the forest edges, by the rocks and the stream, and some out on the meadows.
     const centres: { x: number; y: number; r: number }[] = []
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < 110; i++) {
       const edge = rand()
       const x = edge < 0.5 ? (rand() < 0.5 ? FOREST_MARGIN + rand() * 10 : W - FOREST_MARGIN - rand() * 10) : FOREST_MARGIN + rand() * (W - 2 * FOREST_MARGIN)
       centres.push({ x, y: FOREST_MARGIN + rand() * (L - FOREST_MARGIN - 6), r: 3 + rand() * 6 })
@@ -997,7 +997,7 @@ export class Pasture {
     for (const r of valley.rocks) if (rand() < 0.7) centres.push({ x: r.x + (rand() - 0.5) * 4, y: r.y + r.r + 1, r: 2.5 + rand() * 2 })
     for (let x = FOREST_MARGIN; x < W - FOREST_MARGIN; x += 9) centres.push({ x, y: streamAt(x) + (rand() < 0.5 ? -1 : 1) * (STREAM_HALF + 2.5), r: 2.5 })
     for (const c of centres) {
-      const n = Math.round(c.r * c.r * 1.5)
+      const n = Math.round(c.r * c.r * 1.1)
       for (let i = 0; i < n; i++) {
         const a = rand() * Math.PI * 2
         const d = Math.sqrt(rand()) * c.r
@@ -1012,7 +1012,7 @@ export class Pasture {
       }
     }
     // A thin sprinkle everywhere else.
-    for (let i = 0; i < 2600; i++) {
+    for (let i = 0; i < 1800; i++) {
       const x = FOREST_MARGIN + rand() * (W - 2 * FOREST_MARGIN)
       const y = FOREST_MARGIN + rand() * (L - FOREST_MARGIN)
       if (!free(x, y)) continue

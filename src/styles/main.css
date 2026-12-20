@@ -58,6 +58,8 @@ button { font-family: inherit; }
 /* ---------- Screens and cards ---------- */
 .screen { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--space-4); pointer-events: auto; }
 .screen.dim { background: var(--scrim); -webkit-backdrop-filter: blur(var(--backdrop-blur)) saturate(1.05); backdrop-filter: blur(var(--backdrop-blur)) saturate(1.05); }
+.low-quality #stage::after { display: none; }
+.low-quality .hud-bar, .low-quality .chip, .low-quality .timer, .low-quality .minimap, .low-quality .round-button, .low-quality .home-button, .low-quality .whistle { box-shadow: none; }
 .low-quality .screen.dim { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(36, 30, 22, 0.42); }
 .panel { position: relative; width: min(400px, 100%); max-height: 100%; overflow: auto; background: linear-gradient(180deg, var(--linen-hi), var(--linen) 40%); border-radius: var(--radius-l); box-shadow: var(--card-edge), 0 6px 0 var(--linen-edge), 0 22px 44px rgba(30, 20, 10, 0.38); padding: calc(var(--space-6) + 4px) var(--space-5) var(--space-5); text-align: center; }
 /* The folk ribbon along every card's top edge. */
@@ -156,8 +158,8 @@ h2 { font-size: var(--text-xl); color: var(--ink-display); }
 .whistle-face { align-content: center; }
 .whistle-face .icon.sprig { margin-top: -8px; }
 .home-text { font-weight: var(--weight-display); font-size: 14px; line-height: 1; margin-top: 1px; text-shadow: 0 1px 0 rgba(0, 0, 0, 0.25); }
-.home-button[data-calling] { width: 104px; height: 104px; animation: home-glow 0.6s ease-in-out infinite alternate; }
-.home-button[data-calling] .home-face { width: 90px; height: 90px; background: radial-gradient(circle at 50% 28%, var(--gold-hi), var(--gold) 60%); color: var(--ink); text-shadow: none; }
+.home-button[data-calling] { width: 118px; height: 118px; animation: home-glow 0.6s ease-in-out infinite alternate; }
+.home-button[data-calling] .home-face { width: 104px; height: 104px; background: radial-gradient(circle at 50% 28%, var(--gold-hi), var(--gold) 60%); color: var(--ink); text-shadow: none; }
 .home-button[data-calling] .home-face .icon { width: 46px; height: 46px; }
 .home-button[data-calling] .home-text { font-size: var(--text-s); text-shadow: none; }
 .home-button[data-on] .home-face { background: var(--meadow-dark); box-shadow: inset 0 0 0 4px var(--gold); }
@@ -224,7 +226,8 @@ h2 { font-size: var(--text-xl); color: var(--ink-display); }
 @keyframes tap { 0%, 100% { transform: translate(0, 0) scale(1); } 40% { transform: translate(0, -12px) scale(1); } 55% { transform: translate(0, 0) scale(0.86); } }
 
 /* ---------- Map ---------- */
-.map-screen { display: flex; flex-direction: column; padding: 0; place-items: stretch; background: linear-gradient(180deg, rgba(30, 40, 20, 0.28), transparent 22%, transparent 80%, rgba(30, 40, 20, 0.25)); }
+.map-screen { display: flex; flex-direction: column; padding: 0; place-items: stretch; background: var(--bar-dark); }
+.map-head { position: absolute; z-index: 2; left: 0; right: 0; top: 0; background: linear-gradient(180deg, rgba(20, 30, 10, 0.55), transparent); }
 .map-head { display: flex; align-items: flex-start; gap: var(--space-3); padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-3) var(--space-2); }
 .map-title h2 { color: var(--linen-hi); -webkit-text-stroke: 2px var(--ink-display); paint-order: stroke fill; text-shadow: 0 3px 0 var(--ink-display), 0 6px 14px rgba(0, 0, 0, 0.35); font-size: 32px; }
 .map-stats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -232,13 +235,11 @@ h2 { font-size: var(--text-xl); color: var(--ink-display); }
 .map-stats .chip .icon { width: 24px; height: 24px; }
 .map-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .map-scroll::-webkit-scrollbar { display: none; }
-.map-trail { position: relative; width: min(420px, 100%); margin: 0 auto; }
-.map-path { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-/* A worn dirt path: a dark verge, the packed earth, a pale centre line. */
-.map-path path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.map-path .verge { stroke: rgba(92, 64, 30, 0.55); stroke-width: 30px; }
-.map-path .earth { stroke: #d8bd8a; stroke-width: 24px; }
-.map-path .centre { stroke: #ead6a8; stroke-width: 8px; stroke-dasharray: 2 16; }
+.map-trail { position: relative; width: min(420px, 100%); margin: 0 auto; box-shadow: 0 0 40px rgba(20, 30, 10, 0.5); }
+/* Petr's painted valley, in segments; each upper one fades in over the sky of the one below. */
+.map-art { position: absolute; left: 0; right: 0; background-size: 100% 100%; pointer-events: none; }
+.map-art.mirrored { transform: scaleX(-1); }
+.map-art.faded { -webkit-mask-image: linear-gradient(to top, transparent 0, #000 20%); mask-image: linear-gradient(to top, transparent 0, #000 20%); }
 .peg { position: absolute; width: 78px; height: 78px; margin: -39px 0 0 -39px; border: 0; padding: 0; background: none; cursor: pointer; pointer-events: auto; }
 .peg:active { transform: scale(0.92); transition-duration: 60ms; }
 .peg-face { display: grid; place-items: center; width: 70px; height: 70px; margin: 4px; border-radius: 50%; background: radial-gradient(circle at 50% 30%, var(--linen-hi), var(--linen) 65%, var(--linen-deep)); border: 6px solid var(--wood); box-shadow: 0 5px 0 rgba(60, 40, 18, 0.55), 0 12px 20px rgba(30, 20, 10, 0.35); font-weight: var(--weight-display); font-size: 31px; line-height: 1; color: var(--ink); padding-top: 3px; }

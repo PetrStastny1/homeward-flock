@@ -601,9 +601,10 @@ export function lupinGeometry(): BufferGeometry {
     { geometry: new CylinderGeometry(0.02, 0.025, 0.9, 4, 1, true), colour: '#4f7f33', at: [0, 0.45, 0] },
     { geometry: new ConeGeometry(0.2, 0.08, 5), colour: '#5f9a3c', at: [0, 0.12, 0], rotate: [Math.PI, 0, 0] },
   ]
+  // Florets as little cones (cheap: ~10 triangles each), widest at the bottom of the spike.
   for (let i = 0; i < 6; i++) {
-    const r = 0.085 - i * 0.011
-    parts.push({ geometry: sphere(5), colour: i % 2 ? '#ffffff' : '#e9ddff', at: [0, 0.48 + i * 0.09, 0], scale: [r, 0.06, r] })
+    const r = 0.09 - i * 0.012
+    parts.push({ geometry: new ConeGeometry(1, 1, 5, 1, true), colour: i % 2 ? '#ffffff' : '#e9ddff', at: [0, 0.47 + i * 0.085, 0], scale: [r, 0.11, r], rotate: [0, i * 0.6, 0] })
   }
   return paintedGeometry(parts)
 }
@@ -614,8 +615,8 @@ export function daisyGeometry(): BufferGeometry {
   const heads = [[0, 0, 0.34], [0.14, 0.08, 0.26], [-0.1, 0.12, 0.22]] as const
   for (const [x, z, h] of heads) {
     parts.push({ geometry: new CylinderGeometry(0.012, 0.016, h, 3, 1, true), colour: '#5b8f3a', at: [x, h / 2, z] })
-    parts.push({ geometry: new CylinderGeometry(0.085, 0.07, 0.02, 9, 1), colour: '#ffffff', at: [x, h, z] })
-    parts.push({ geometry: sphere(4), colour: '#f2b21e', at: [x, h + 0.02, z], scale: [0.034, 0.02, 0.034] })
+    parts.push({ geometry: new CylinderGeometry(0.085, 0.07, 0.02, 7, 1), colour: '#ffffff', at: [x, h, z] })
+    parts.push({ geometry: new CylinderGeometry(0.034, 0.034, 0.03, 5, 1), colour: '#f2b21e', at: [x, h + 0.02, z] })
   }
   return paintedGeometry(parts)
 }

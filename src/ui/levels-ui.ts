@@ -83,6 +83,38 @@ export interface MapActions {
  * A peg shows its stars; fairs carry ribbons, the finale a bell; a gift marks a peg that unlocks something; the
  * next three pegs show their event.
  */
+/** The painted map's height over its width, and how much of a segment the next one up covers (its sky). */
+const MAP_ASPECT = 1659 / 948
+const MAP_OVERLAP = 0.2
+/** The painted dirt path's centre, x % of the width at each y % of the height (measured from the art). */
+const MAP_PATH: readonly (readonly [number, number])[] = [
+  [10, 50.2], [12, 44], [14, 47], [16, 60], [18, 69], [20, 71], [22, 62], [24, 46], [26, 37], [28, 35], [30, 43], [32, 57], [34, 66], [36, 68], [38, 65], [40, 60], [42, 49], [44, 43],
+  [46, 39], [48, 32], [50, 26.5], [52, 23], [54, 24], [56, 31], [58, 43], [60, 53], [62, 56.5], [64, 54], [66, 43.5], [68, 32], [70, 24.5], [72, 22], [74, 24.5], [76, 35], [78, 47],
+  [80, 55.5], [82, 60], [84, 61.5], [86, 60], [88, 56.5], [90, 51.5], [92, 48], [94, 45.5], [96, 45.5], [98, 45.7],
+]
+
+/** The path between two heights (fractions, from → to, either way) as screen points of one segment. */
+function pathPoints(from: number, to: number, width: number, height: number): { x: number; y: number }[] {
+  const lo = Math.min(from, to) * 100
+  const hi = Math.max(from, to) * 100
+  const points = MAP_PATH.filter(([y]) => y >= lo && y <= hi).map(([y, x]) => ({ x: (x / 100) * width, y: (y / 100) * height }))
+  return from > to ? points.reverse() : points
+}
+
+/** The point a share (0 … 1) of the way along a polyline. */
+function pointAlong(points: { x: number; y: number }[], share: number): { x: number; y: number } {
+  const lengths = points.slice(1).map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y))
+  let left = share * lengths.reduce((a, b) => a + b, 0)
+  for (let i = 0; i < lengths.length; i++) {
+    if (left <= lengths[i]) {
+      const k = lengths[i] ? left / lengths[i] : 0
+      return { x: points[i].x + (points[i + 1].x - points[i].x) * k, y: points[i].y + (points[i + 1].y - points[i].y) * k }
+    }
+    left -= lengths[i]
+  }
+  return points[points.length - 1]
+}
+
 export function mapScreen(levels: readonly LevelSpec[], p: Progress2, actions: MapActions): HTMLElement {
   const root = el('div', 'screen map-screen')
   const head = el('div', 'map-head')
@@ -109,37 +141,47 @@ export function mapScreen(levels: readonly LevelSpec[], p: Progress2, actions: M
 
   const scroller = el('div', 'map-scroll')
   const trail = el('div', 'map-trail')
-  const rows = levels.length
-  const spacing = 96
-  const height = rows * spacing + 160
+  // Look pass: Petr's painted valley (public/map/valley.webp) stacked in segments, each overlapping the one
+  // below and fading in over its sky, with the pegs placed along the painted dirt path.
+  const width = Math.min(420, innerWidth)
+  const imageH = width * MAP_ASPECT
+  // Five days to a picture: every other copy is mirrored, so the same valley does not simply repeat.
+  const perSegment = 5
+  const segments = Math.ceil(levels.length / perSegment)
+  const step = imageH * (1 - MAP_OVERLAP)
+  const height = imageH + step * (segments - 1)
   trail.style.height = `${height}px`
-  // The trail winds up the valley: x swings left and right as it climbs.
-  const xOf = (i: number) => 50 + Math.sin(i * 0.9) * 30
-  const yOf = (i: number) => height - 110 - i * spacing
-  const svgNs = 'http://www.w3.org/2000/svg'
-  const svg = document.createElementNS(svgNs, 'svg')
-  svg.setAttribute('class', 'map-path')
-  svg.setAttribute('viewBox', `0 0 100 ${height}`)
-  svg.setAttribute('preserveAspectRatio', 'none')
-  // A smooth curve through the pegs (quadratic segments between their midpoints).
-  const points = [{ x: xOf(-0.6), y: height - 30 }, ...levels.map((_, i) => ({ x: xOf(i), y: yOf(i) })), { x: xOf(rows - 0.4), y: yOf(rows - 0.4) }]
-  let d = `M${points[0].x.toFixed(1)} ${points[0].y}`
-  for (let i = 1; i < points.length - 1; i++) d += ` Q${points[i].x.toFixed(1)} ${points[i].y} ${((points[i].x + points[i + 1].x) / 2).toFixed(1)} ${(points[i].y + points[i + 1].y) / 2}`
-  // A worn dirt path: verge, packed earth, a pale centre line.
-  for (const part of ['verge', 'earth', 'centre']) {
-    const path = document.createElementNS(svgNs, 'path')
-    path.setAttribute('d', d)
-    path.setAttribute('class', part)
-    svg.append(path)
+  for (let k = 0; k < segments; k++) {
+    const art = el('div', `map-art${k ? ' faded' : ''}${k % 2 ? ' mirrored' : ''}`)
+    art.style.top = `${height - imageH - k * step}px`
+    art.style.height = `${imageH}px`
+    art.style.backgroundImage = `url(${import.meta.env.BASE_URL}map/valley.webp)`
+    trail.append(art)
   }
-  trail.append(svg)
+  // Peg spots: evenly along the path by its length on screen, the lower segment from its foot to below the
+  // fade, the upper ones from above the fade to near the mountains.
+  const spots: { x: number; y: number }[] = []
+  for (let k = 0; k < segments; k++) {
+    const count = Math.min(perSegment, levels.length - k * perSegment)
+    const along = pathPoints(k === 0 ? 0.9 : 1 - MAP_OVERLAP - 0.03, k === segments - 1 ? 0.12 : MAP_OVERLAP + 0.05, width, imageH)
+    const top = height - imageH - k * step
+    for (let i = 0; i < count; i++) {
+      const at = pointAlong(along, (i + 0.5) / perSegment)
+      const x = (at.x / width) * 100
+      spots.push({ x: k % 2 ? 100 - x : x, y: top + at.y })
+    }
+  }
+  const xOf = (i: number) => spots[i].x
+  const yOf = (i: number) => spots[i].y
+  const rows = levels.length
   // The salaš at the start of the trail.
   const hut = el('button', 'map-salas')
   hut.type = 'button'
   hut.append(icon('hut'), el('span', '', t('salas')))
   hut.addEventListener('click', actions.salas)
   hut.dataset.testid = 'map-salas'
-  hut.style.top = `${height - 70}px`
+  hut.style.top = `${height - 64}px`
+  hut.style.left = '22%'
   trail.append(hut)
   const next = levels.findIndex((l) => starsOf(p, l.id) === 0)
   levels.forEach((level, i) => {

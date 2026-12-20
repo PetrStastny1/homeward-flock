@@ -213,15 +213,16 @@ function wolfAt(x: number, y: number): number | null {
  */
 function tap(x: number, y: number): void {
   if (!pasture) return
-  if (onShepherd(x, y)) {
-    selected = !selected
-    if (selected) pendingGoto = { x: day.shepherd.x, y: day.shepherd.y }
-    sound.select()
-    return
-  }
+  // A wolf first: with the low look-pass camera the shepherd's tall hit area can reach up over a wolf behind him.
   const wolf = wolfAt(x, y)
   if (wolf !== null) {
     pendingChase = wolf
+    sound.select()
+    return
+  }
+  if (onShepherd(x, y)) {
+    selected = !selected
+    if (selected) pendingGoto = { x: day.shepherd.x, y: day.shepherd.y }
     sound.select()
     return
   }
@@ -790,7 +791,7 @@ const QUALITY = [
   { resolution: 0.8, shadows: true, post: true, vegetation: 1 },
   { resolution: 0.8, shadows: false, post: true, vegetation: 1 },
   { resolution: 0.8, shadows: false, post: false, vegetation: 0.7 },
-  { resolution: 0.65, shadows: false, post: false, vegetation: 0.4 },
+  { resolution: 0.4, shadows: false, post: false, vegetation: 0 },
 ] as const
 let qualityStep = Math.min(QUALITY.length - 1, saved.settings.quality ?? 0)
 let resolutionScale: number = QUALITY[qualityStep].resolution
@@ -864,12 +865,12 @@ function cameraGoal(portrait: boolean): { x: number; y: number; zoom: number } {
   if (!threat) return { ...base, zoom: 1 }
   // Zoom out just enough that shepherd, flock and wolf fit (up to 1.6×), and lead towards the wolf only as far as
   // keeps the shepherd and the whole flock on screen.
-  const fits = (portrait ? 14 : 24) * PLAY_DISTANCE
+  const fits = portrait ? 14 : 24
   const own = Math.max(Math.hypot(sh.x - base.x, sh.y - base.y), Math.hypot(flock.x - base.x, flock.y - base.y) + day.flock.spread) + 3
   const tx = threat.x - base.x
   const ty = threat.y - base.y
   const gap = Math.hypot(tx, ty) || 1
-  const zoom = Math.min(2.2, Math.max(1, (gap / 2 + own) / fits))
+  const zoom = Math.min(1.6, Math.max(1, (gap / 2 + own) / fits))
   const lead = Math.min(gap / 2, Math.max(0, fits * zoom - own))
   return { x: base.x + (tx / gap) * lead, y: base.y + (ty / gap) * lead, zoom }
 }
@@ -920,7 +921,8 @@ function frame(now: number): void {
     const zoom = mode === 'map' ? goal.zoom : backdrop ? 0.85 : mode === 'shop' ? 1.45 : userZoom * frameZoom * PLAY_DISTANCE
     pasture.aim(view, portrait, zoom * captureZoom, mode === 'map' ? MAP_PITCH : backdrop ? 1.12 : mode === 'shop' ? 1.0 : PLAY_PITCH, mode === 'shop' ? Math.PI : 0)
     const renderStart = performance.now()
-    pasture.render(day, now / 1000, reduceMotion())
+    // The painted map covers a phone screen whole: no need to draw the valley under it.
+    if (mode !== 'map' || innerWidth > 430) pasture.render(day, now / 1000, reduceMotion())
     const hudStart = performance.now()
     frameCost.renderMs += hudStart - renderStart
     frameCost.drawMs += pasture.drawMs

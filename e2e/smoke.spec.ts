@@ -78,7 +78,7 @@ test('the menu: settings apply and persist, quit saves the day, Continue resumes
   await page.getByTestId('settings-back').click()
   await expect(page.getByTestId('pause')).toContainText('Pauza')
   const saved = await page.evaluate(() => (window as unknown as MenuHooks).homeward.saved().settings)
-  expect(saved).toEqual({ sfx: 0.8, music: 0.2, zoom: 'far', reduceMotion: true, autoDefend: true })
+  expect(saved).toMatchObject({ sfx: 0.8, music: 0.2, zoom: 'far', reduceMotion: true, autoDefend: true, controls: 'joystick' })
   // Quit to the title: the day is saved, and Continue picks it up at the same moment.
   const before = await page.evaluate(() => {
     const s = (window as unknown as MenuHooks).homeward.state()

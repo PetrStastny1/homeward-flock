@@ -220,8 +220,8 @@ for (let d = 1; d <= rounds; d++) {
       else if (snap.marker && snap.thumb) await tapAt(snap.thumb.x, snap.thumb.y)
       else if (snap.thumb && snap.from) {
         const b = await whistleBox()
-        // Taps stay on the playfield: below the top HUD (chips, menu button, map), above the bottom edge, off the whistle button.
-        const box = { x0: 12, x1: vw - 12, y0: 225, y1: vh - 24 }
+        // Taps stay on the playfield: below the top HUD (the bar, the clock, the menu button and the map card), above the bottom edge, off the whistle button.
+        const box = { x0: 12, x1: vw - 12, y0: 285, y1: vh - 24 }
         let { x, y } = snap.thumb
         if (snap.thumb.behind) y = vh * 2
         if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1) {

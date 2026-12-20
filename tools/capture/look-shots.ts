@@ -46,7 +46,7 @@ const grazing = async (level: number, at = 0.55) => {
   await hw(`const s = h.state(); s.started = true; s.time = s.length * ${at}; for (const w of s.wolves) w.state = 'waiting'; s.wolvesSpawned = 99;
     const m = s.valley.patches.filter((p) => !p.prize).reduce((a, b) => (b.quality > a.quality ? b : a));
     s.shepherd.x = m.x; s.shepherd.y = m.y + 3;
-    s.sheep.forEach((sh, i) => { const a = i * 2.4, r = 4 + (i % 4) * 2.6; sh.x = m.x + Math.cos(a) * r; sh.y = m.y - 2 + Math.sin(a) * r * 0.9; sh.wentOut = true; sh.wool = 0.55 + (i % 3) * 0.2 });
+    s.sheep.forEach((sh, i) => { const a = i * 2.4, r = 6 + (i % 5) * 3.2; sh.x = m.x + Math.cos(a) * r; sh.y = m.y - 2 + Math.sin(a) * r * 0.9; sh.wentOut = true; sh.wool = 0.55 + (i % 3) * 0.2 });
     s.dogs[0].x = m.x + 9; s.dogs[0].y = m.y + 6;`)
   await step(50)
 }
