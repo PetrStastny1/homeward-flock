@@ -777,7 +777,10 @@ function react(events: DayEvent[]): void {
 
 function resize(): void {
   if (!pasture) return
-  const ratio = Math.min(2, devicePixelRatio || 1) * resolutionScale
+  // Never below one render pixel per CSS pixel on a real GPU: under that the figures break into visible squares on
+  // phones. A software renderer (no GPU) keeps the old low floor so it stays playable.
+  const software = pasture.softwareRenderer()
+  const ratio = Math.max(software ? 0.4 : 1, Math.min(2, devicePixelRatio || 1) * resolutionScale * (software ? 0.55 : 1))
   pasture.setSize(innerWidth, innerHeight, ratio)
 }
 
@@ -790,12 +793,13 @@ function resize(): void {
  */
 const QUALITY = [
   { resolution: 1, shadows: true, post: true, vegetation: 1 },
-  { resolution: 0.8, shadows: true, post: true, vegetation: 1 },
-  { resolution: 0.8, shadows: false, post: true, vegetation: 1 },
-  { resolution: 0.8, shadows: false, post: false, vegetation: 0.7 },
-  { resolution: 0.4, shadows: false, post: false, vegetation: 0 },
+  { resolution: 0.85, shadows: true, post: true, vegetation: 1 },
+  { resolution: 0.85, shadows: false, post: true, vegetation: 1 },
+  { resolution: 0.75, shadows: false, post: false, vegetation: 0.7 },
+  { resolution: 0.75, shadows: false, post: false, vegetation: 0 },
 ] as const
-let qualityStep = Math.min(QUALITY.length - 1, saved.settings.quality ?? 0)
+// Each session measures afresh: one slow moment (loading, a background tab) must not keep a phone on a low rung for good.
+let qualityStep = 0
 let resolutionScale: number = QUALITY[qualityStep].resolution
 let slowAverage = 1 / 60
 let sampled = 0
@@ -811,6 +815,8 @@ function applyQuality(): void {
 let qualityPinned = false
 function adaptQuality(realDt: number): void {
   if (qualityPinned || qualityStep >= QUALITY.length - 1) return
+  // A single long hitch (asset decode, tab switch) says nothing about the steady frame rate.
+  if (realDt > 0.25) return
   slowAverage = slowAverage * 0.97 + realDt * 0.03
   // Very slow frames step down sooner (a few dozen frames), slightly slow ones after ~1.5 s.
   sampled++
@@ -962,7 +968,7 @@ async function boot(): Promise<void> {
   // Phones (iOS Safari's memory especially): a smaller shadow map.
   if (coarsePointer.matches) pasture.shadowMapSize(1024)
   // No GPU (a software rasteriser): start on the lowest rung instead of measuring down to it.
-  if (saved.settings.quality === null && pasture.softwareRenderer()) qualityStep = QUALITY.length - 1
+  if (pasture.softwareRenderer()) qualityStep = QUALITY.length - 1
   applyQuality()
   // The animated glTF characters stream in after the first frame; the procedural figures stand in until then.
   if (!params.has('procedural'))
