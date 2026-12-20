@@ -5,7 +5,7 @@
 // The clock is stepped (?manual), so it runs the same on a machine without a GPU.
 //
 // Usage: node tools/capture/thumb-browser.ts <baseUrl>
-// Env: VIEW=390x844 DPR=1 DAYS=3 STYLE=careful FPS=20 SHOTS="1@8,3@70" (day@seconds) SHOT_RESULTS=1 SHOT_SHOP=1
+// Env: START_DAY=1 VIEW=390x844 DPR=1 DAYS=3 STYLE=careful FPS=20 SHOTS="1@8,3@70" (day@seconds) SHOT_RESULTS=1 SHOT_SHOP=1
 //      VIDEO_DAY=1 VIDEO_EVERY=4 (one video frame every N steps) OUT=/tmp/hf-capture
 import { chromium, type CDPSession, type Page } from '@playwright/test'
 import { mkdirSync, rmSync } from 'node:fs'
@@ -37,13 +37,20 @@ interface Snapshot {
   thumb: { x: number; y: number; behind: boolean } | null
   from: { x: number; y: number } | null
   herding: number
+  /** The tap goes to a wolf's edge arrow (HUD), not the playfield. */
+  marker: boolean
 }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome' })
 const context = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: dpr, hasTouch: touch, isMobile: touch })
 const page: Page = await context.newPage()
 page.on('pageerror', (e) => console.log('pageerror:', e.message))
-await page.addInitScript(() => localStorage.clear())
+// START_DAY=3 begins on that day (with the upgrades a careful player would have by then), e.g. for a video.
+const startDay = Number(process.env.START_DAY ?? 1)
+await page.addInitScript((start) => {
+  localStorage.clear()
+  if (start > 1) localStorage.setItem('homeward-flock.v1', JSON.stringify({ progress: { day: start, coins: 40, upgrades: start > 2 ? ['shears'] : [], history: [] }, sound: false, locale: null }))
+}, startDay)
 await page.goto(`${base}?manual&test&lang=${process.env.LANG_CODE ?? 'en'}`)
 await page.waitForFunction(() => 'captureFrame' in window && 'homeward' in window)
 const cdp: CDPSession = await context.newCDPSession(page)
@@ -89,6 +96,13 @@ const snapshot = () =>
     if (choice.chase !== null) {
       const w = state.wolves[choice.chase]
       thumb = h.toScreen(w.x, w.y, 0.7)
+      // A wolf off screen: tap its red edge arrow, as a player would (v4 HUD).
+      const marker = document.querySelector<HTMLElement>(`[data-testid="wolf-marker"][data-wolf="${choice.chase}"]:not([hidden]):not(.onscreen)`)
+      if (marker) {
+        const r = marker.getBoundingClientRect()
+        thumb = { x: r.x + r.width / 2, y: r.y + r.height / 2, behind: false }
+        return { mode, time: state.time, started: state.started, result: state.result, whistle: false, thumb, from: null, herding: 0, marker: true }
+      }
     } else if (choice.goto) {
       // A tap on the shepherd himself (to stop him) aims at his body, not his feet.
       const d = Math.hypot(choice.goto.x - sh.x, choice.goto.y - sh.y)
@@ -101,13 +115,13 @@ const snapshot = () =>
         else thumb = { ...thumb, x: thumb.x + (thumb.x - h.toScreen(sh.x, sh.y).x) * 4, y: thumb.y + (thumb.y - h.toScreen(sh.x, sh.y).y) * 4 }
       }
     }
-    return { mode, time: state.time, started: state.started, result: state.result, whistle: choice.whistle, thumb, from: h.toScreen(sh.x, sh.y, 1), herding: Math.max(0, ...state.wolves.filter((w) => w.state === 'herding').map((w) => w.timer)) }
+    return { mode, time: state.time, started: state.started, result: state.result, whistle: choice.whistle, thumb, from: h.toScreen(sh.x, sh.y, 1), marker: false, herding: Math.max(0, ...state.wolves.filter((w) => w.state === 'herding').map((w) => w.timer)) }
   }, style)
 
 const results: Snapshot['result'][] = []
 let videoFrame = 0
 for (let d = 1; d <= days; d++) {
-  await page.getByTestId(d === 1 ? 'play' : 'back').click()
+  await page.getByTestId(d === 1 ? (startDay > 1 ? 'continue' : 'play') : 'back').click()
   let n = 0
   const taken = new Set<string>()
   // The intro splash fades by itself; the day starts at the first touch.
@@ -118,13 +132,17 @@ for (let d = 1; d <= days; d++) {
       await step()
       continue
     }
+    // A video frame is taken before the tap, never between a tap and the next step: a slow screenshot there
+    // lets the browser see the finger held down long enough to count as a hold (quick move), not a tap.
+    if (videoDay === d && n % videoEvery === 0) await page.screenshot({ path: `${out}/frames/${String(videoFrame++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 88, timeout: 180_000 })
     // The bot paces itself (it looks again twice a second), so every choice it makes is acted on.
     {
       if (snap.whistle) await tapWhistle()
+      else if (snap.marker && snap.thumb) await tapAt(snap.thumb.x, snap.thumb.y)
       else if (snap.thumb && snap.from) {
         const b = await whistleBox()
-        // Taps stay on the playfield: below the top HUD, above the bottom edge, off the whistle button.
-        const box = { x0: 12, x1: vw - 12, y0: 130, y1: vh - 24 }
+        // Taps stay on the playfield: below the top HUD (chips, menu button, map), above the bottom edge, off the whistle button.
+        const box = { x0: 12, x1: vw - 12, y0: 225, y1: vh - 24 }
         let { x, y } = snap.thumb
         if (snap.thumb.behind) y = vh * 2
         if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1) {
@@ -154,7 +172,6 @@ for (let d = 1; d <= days; d++) {
         await page.screenshot({ path: `${out}/day${d}-${ss}s.png` })
       }
     }
-    if (videoDay === d && n % videoEvery === 0) await page.screenshot({ path: `${out}/frames/${String(videoFrame++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 88, timeout: 180_000 })
     await step()
     n++
   }

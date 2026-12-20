@@ -14,7 +14,8 @@ for (const [name, viewport, dpr, touch] of [
   const page = await (await browser.newContext({ viewport, deviceScaleFactor: dpr, hasTouch: touch, isMobile: touch })).newPage()
   await page.addInitScript(() => localStorage.setItem('homeward-flock.v1', JSON.stringify({ progress: { day: 3, coins: 0, upgrades: ['dog2'], history: [] }, sound: false, locale: 'en' })))
   await page.goto(`${base}?test&sheep=40`)
-  await page.getByTestId('play').click()
+  // A save on day 3: the title offers Continue (v4).
+  await page.getByTestId('continue').click()
   await page.keyboard.down('ArrowUp')
   await page.waitForTimeout(400)
   await page.keyboard.up('ArrowUp')

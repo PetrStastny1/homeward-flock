@@ -58,7 +58,8 @@ body { font-family: var(--font); color: var(--ink); -webkit-user-select: none; u
 .marker.wolf.herding { background: var(--danger); }
 .marker.wolf.herding.onscreen { background: transparent; border-color: var(--danger); border-width: 6px; }
 .marker.wolf .icon { width: 40px; height: 40px; }
-.marker.wolf.onscreen { background: transparent; box-shadow: none; width: 70px; height: 70px; margin: -35px 0 0 -35px; border: 3px solid var(--enemy-bright); }
+/* On screen the wolf itself is the tap target (the canvas hit test); the ring must not catch taps meant for the ground. */
+.marker.wolf.onscreen { pointer-events: none; background: transparent; box-shadow: none; width: 70px; height: 70px; margin: -35px 0 0 -35px; border: 3px solid var(--enemy-bright); }
 .marker.wolf.onscreen .icon { opacity: 0; }
 /* A far-off wolf on screen: a small red wolf-head badge floating over it. */
 .marker.wolf.onscreen.tiny { width: 34px; height: 34px; margin: -40px 0 0 -17px; border: 0; background: var(--enemy); box-shadow: var(--shadow); }

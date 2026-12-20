@@ -1,10 +1,32 @@
 # Status: Homeward Flock prototype
 
-Updated 2026-12-19 (v3 on branch `prototype-v2`: readable characters, glTF models, a bigger valley; after Petr played v2 on his iPhone).
+Updated 2026-12-20 (v4 on branch `prototype-v2`: menu and settings, a camera that shows the way, a minimap, earlier wolf warnings, visible grazing progress; after Petr played v3 on his phone).
 
 - **Goal:** a 2–3 day prototype of one day on the pasture, to decide go/kill against the critic's conditions in /home/claude/research/pastyr-posudek.md (section B.6, point 7).
-- **Repo:** local only, /home/claude/homeward-flock. `main` holds the initial commit; round 1 is on `prototype`, the v2 rework on `prototype-v2`. No remote, no push, no deploy.
+- **Repo:** https://github.com/PetrStastny1/homeward-flock. Work on `prototype-v2`; `main` is fast-forwarded to it. The site (`gh-pages`) is deployed by the coordinator from `dist/` (relative base).
 - **Run:** `npm run dev`, then open the printed URL. `?lang=cs|en`, `?sheep=40` (flock size override), `?test` (hooks for tools), `?manual` (stepped clock for captures), `?procedural` (skip the glTF characters).
+
+## v4 (Petr's feedback on v3, played on his phone)
+
+Petr: "no basic controls: no menu, no way to quit, no settings"; "the field is too close: I cannot see where I am going, where the pasture is or where the wolves come from; I see them at the edge but cannot get there in time"; "I see no progress while the sheep graze".
+
+- **Menu.** A round menu button (top right, always there) opens a pause sheet: Resume, Settings, Restart day, Quit to title. Esc or P opens and closes it. The title screen has Continue (when there is a save, "Continue · day N"), New game (asks first if it would wipe progress) and Settings. Settings: effects and music volume, language (CS/EN), default camera (near / normal / far), reduce motion. All of it is saved. The day in progress is saved on pause, on quit and when the tab hides (`src/game/logic/snapshot.ts`), and Continue resumes it at the same moment.
+- **Music.** New: a synthesised shepherd's pipe (slow pentatonic phrases over a drone, lower at dusk), with its own volume.
+- **Camera.** 46 m back in portrait (was 28), a steeper tilt and a wider portrait lens, so the way ahead, the meadows and the forest edges are on screen; the figures are drawn larger to stay readable (sheep 1.6×, shepherd 1.95×, dog 2×, wolf 2.4×). When a wolf is about, the camera zooms out (up to 1.6×) and leads towards it, as far as keeps the shepherd and the whole flock in view.
+- **Minimap** (top right, under the menu button): valley outline, woods, stream and bridges, rocks, the pen; pasture quality by colour (pale thin grass, green meadows, gold alpine meadow with flowers); flock, shepherd (with his destination), dog; wolves as red heads with an expanding blip; the camera's view as a frame. Tap to enlarge; a tap on the big map sends the shepherd there.
+- **Wolf warning.** 7 s heads-up at the forest edge (was 3.5) with a howl, a minimap blip and a red edge arrow with a countdown ring and the seconds until the wolf reaches the flock. Wolves trot in at 5 m/s until 14 m from their prey (were 8.5 m/s all the way), then 7.5. The dog runs 11 m/s (10), watches 20 m round the flock (14) and notices a herded sheep after 2 s (3). Tap a wolf, or its edge arrow, and the shepherd sprints at it at 1.6× (1.25×).
+- **Grazing progress.** Each sheep's fleece puffs up in four visible steps, each with a pop, a "+wool" sparkle and a soft tick. HUD: coins (purse plus today's fleece), sheep out and home, wool today with a flock fleece bar 0–100 %, the sun arc. Grazed turf turns darker and shorter and grows back (1 % per second).
+- **Tools.** `tools/capture/v4-shots.ts` (phone screenshots of the v4 UI); `thumb-browser.ts` taps a wolf's edge arrow when the wolf is off screen, keeps playfield taps below the taller HUD, takes video frames before a tap (a slow screenshot between a tap and the next step turned taps into holds), and takes `START_DAY`.
+
+### Kill criteria, re-checked for v4
+
+| | Result |
+|---|---|
+| (b) day 3 on 390×844, one thumb, ≥ 80 % home | **Pass.** Careful thumb bot with real touch taps in the production build at DPR 2 (`tools/capture/thumb-browser.ts`, new camera, taller HUD, wolf edge arrows tapped when the wolf is off screen): day 1 20/20, day 2 26/26, day 3 32/32 (422 taps over three days). Straight into day 3 with only the shears: 31/32. Logic, 30 runs × 3 days (`npm run sim`), day 3: careful 100 % mean (min 97 %), naive 99 % (min 94 %, chased 0.4 per day; v3: 93 %, 2.2), late with zero slack 99 % (min 97 %), greedy 99 %, safe 100 %. Wool: careful day 3 42.8 (v3 39.2; the grass regrowth). |
+| (c) 60 fps with 40 sheep | **CPU fine.** `tools/capture/perf.ts` at 390×844, 40 sheep, 3 wolves, dusk: game JS 1.84 ms per frame (logic 0.30, scene 0.67, HUD 0.87 — the minimap redraw is most of the HUD's rise from 0.17), 70 draw calls, about 482 k triangles (v3: 463 k; the pulled-back camera sees more). Still no real-device fps. |
+| (a) the first minute is fun | **Needs Petr again.** |
+
+Still open: the sheep are procedural; `?test` hooks are on in production builds; wolves are now mild even for a passive player (see the sims), which is the next tuning question once Petr has played.
 
 ## v3 (Petr's feedback on v2, played on an iPhone)
 
@@ -78,7 +100,7 @@ Petr: the art was not good enough (sheep, dogs, wolves), the shepherd slid inste
 
 ## Open (in priority order)
 
-1. Petr to play v2: the new look, tap-to-move (select → target, direct tap, hold-drag) and the crook bonk.
+1. Petr to play v4: the menu, the pulled-back camera and minimap, the wolf countdown arrows, the grazing progress.
 2. Human playtest on a mid Android phone: first-minute fun, real fps with the ≈ 270 k-triangle scene.
 3. Sound is still synthesised placeholder (the bonk and yelp too); real samples before any portal build.
 4. Not in the prototype: CrazyGames/Poki adapter, music, onboarding beyond the hint, a 60-day economy simulation, more valleys.
