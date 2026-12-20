@@ -41,7 +41,7 @@ import { seeded } from '../logic/rng.ts'
 import { KIND, streamAt, type Valley } from '../logic/valley.ts'
 import type { Buildings, BuildingId, CosmeticId } from '../logic/salas.ts'
 import { buildLevelProps, buildSalas, salasSpot, type LevelProps } from './salas3d.ts'
-import { bellGeometry, fleeceGeometry, legGeometry, postGeometry, railGeometry, sheepHeadGeometry } from './models.ts'
+import { bellGeometry, bridgeGeometry, fleeceGeometry, legGeometry, postGeometry, railGeometry, sheepHeadGeometry } from './models.ts'
 export { loadCharacterModels } from './characters.ts'
 import { CharacterFactory, type CanineFigure, type CharacterModels, type ShepherdFigure } from './characters.ts'
 import { ShepherdRig, dogRig, rimMaterial, wolfRig, type CanineMode, type RimMaterial } from './rigs.ts'
@@ -580,8 +580,10 @@ export class Pasture {
   private buildBackdrop(): void {
     const W = VALLEY_WIDTH
     const L = VALLEY_LENGTH
-    const ground = new Mesh(new PlaneGeometry(900, 900).rotateX(-Math.PI / 2), groundMaterial(this.paint.grass, this.pu, this.lite))
-    ground.position.set(0, 0, -120)
+    // The ground ends behind the forest belt (x −90 … W + 90, y −100 … L + 40); past it the painted hills show, so
+    // the far fogged ground no longer draws a second, pale horizon under the painting (Petr: "dva horizonty").
+    const ground = new Mesh(new PlaneGeometry(W + 180, L + 140).rotateX(-Math.PI / 2), groundMaterial(this.paint.grass, this.pu, this.lite))
+    ground.position.set(0, 0, (-100 + L + 40) / 2 - L / 2)
     ground.name = 'ground'
     this.scene.add(ground)
     const rand = seeded(42)
@@ -647,9 +649,15 @@ export class Pasture {
       if (rand() < 0.3) cards.push({ sprite: rand() < 0.5 ? 'fern' : 'tuft', x: x - W / 2 + (rand() - 0.5) * 2, z: y - L / 2 + side * 0.8, height: 0.9 + rand() * 0.6, flip: rand() < 0.5, sway: 0.06 })
       if (cards.length > 3400) break
     }
+    // Petr: the bridge drawn as a flat painted card looked odd; a real plank bridge across the stream instead.
     for (const x of BRIDGES) {
-      const h = 6
-      cards.push({ sprite: 'bridge', x: x - W / 2, z: streamAt(x) - L / 2, height: h, lie: true, sink: 0.5 })
+      const bridge = new Mesh(bridgeGeometry(), this.toon)
+      const slope = Math.atan2(streamAt(x + 1) - streamAt(x - 1), 2)
+      bridge.position.set(x - W / 2, 0, streamAt(x) - L / 2)
+      bridge.rotation.y = Math.PI / 2 - slope
+      bridge.scale.set(1.15, 1.15, BRIDGE_WIDTH / 2.2)
+      bridge.castShadow = true
+      this.scene.add(bridge)
     }
 
     // The salaš cabin beside the pen, with chimney smoke, a lit window at dusk and a lantern post at the gate.

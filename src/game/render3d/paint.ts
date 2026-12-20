@@ -476,7 +476,12 @@ export function hillsMesh(map: Texture, uniforms: PaintUniforms): Mesh {
     depthTest: false,
     fog: false,
   })
-  const mesh = new Mesh(new PlaneGeometry(1, 1), material)
+  // The band runs a whole height further down than the painting, repeating its forested foot (the texture clamps
+  // at the edge), so no strip of fogged far ground or sky shows between the painting and the valley's own forest.
+  const geometry = new PlaneGeometry(1, 2).translate(0, -0.5, 0)
+  const uv = geometry.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) uv.setY(i, geometry.getAttribute('position').getY(i) + 0.5)
+  const mesh = new Mesh(geometry, material)
   mesh.name = 'hills'
   mesh.renderOrder = -2
   mesh.frustumCulled = false
