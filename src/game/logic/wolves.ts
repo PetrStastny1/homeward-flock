@@ -1,4 +1,4 @@
-import { ASSIST_RANGE, DOG_SCARE, DUSK_AT, WOODS, PRIZE_WOLF_AT, HERD_SECONDS, HOME_MEADOW_RADIUS, PEN, RESCUE_REACH, SHEPHERD_SCARE, WOLF_CATCH, WOLF_FLEE_SPEED, WOLF_LUNGE, WOLF_LUNGE_SPEED, WOLF_REST, WOLF_SPEED, WOLF_STAGGER, WOLF_WARNING, WOLF_APPROACH_SPEED, WOLF_CLOSE } from './config.ts'
+import { ASSIST_RANGE, DOG_SCARE, HOME_CALL_LEAD, WOLF_BONK_REST, WOLF_FROM, WOLF_SPACING, WOODS, PRIZE_WOLF_AT, HERD_SECONDS, HOME_MEADOW_RADIUS, PEN, RESCUE_REACH, SHEPHERD_SCARE, WOLF_CATCH, WOLF_FLEE_SPEED, WOLF_LUNGE, WOLF_LUNGE_SPEED, WOLF_REST, WOLF_SPEED, WOLF_WARNING, WOLF_APPROACH_SPEED, WOLF_CLOSE } from './config.ts'
 import type { DayEvent, DayState, Wolf } from './day.ts'
 import { boltSheep } from './flock.ts'
 import { returnToFlock, startPursuit } from './pursuit.ts'
@@ -22,8 +22,19 @@ export function denFor(state: DayState, rank: number): Vec {
     { x: WOODS.x1, y },
     { x, y: WOODS.y0 },
   ].sort((a, b) => Math.hypot(a.x - flock.x, a.y - flock.y) - Math.hypot(b.x - flock.x, b.y - flock.y))
-  return edges[rank % edges.length]
+  const pick = edges[rank % edges.length]
+  if (rank === 0 || Math.hypot(pick.x - flock.x, pick.y - flock.y) <= DEN_REACH) return pick
+  // v6: a far edge would send the shepherd on a long run (and a long walk back); come from the near edge instead,
+  // a little to one side of the first wolf.
+  const near = edges[0]
+  const side = rank % 2 ? 1 : -1
+  const along = 16 * side
+  if (near.y === WOODS.y0) return { x: Math.min(WOODS.x1 - 5, Math.max(WOODS.x0 + 5, near.x + along)), y: near.y }
+  return { x: near.x, y: Math.min(DEN_LOWEST, Math.max(WOODS.y0 + 5, near.y - along)) }
 }
+
+/** v6: farther than this from the flock, a wolf comes out at the near forest edge instead. */
+const DEN_REACH = 45
 
 /** Woodland edge point nearest the alpine meadow, where its early wolf comes out. */
 function prizeDen(prize: Vec): Vec {
@@ -36,20 +47,35 @@ function prizeDen(prize: Vec): Vec {
 }
 
 function spawn(state: DayState, den: Vec, events: DayEvent[]): void {
-  const wolf: Wolf = { id: state.wolves.length, x: den.x, y: den.y, vx: 0, vy: 0, heading: 0, state: 'warning', timer: WOLF_WARNING, den, target: -1, hit: 0 }
+  const wolf: Wolf = { id: state.wolves.length, x: den.x, y: den.y, vx: 0, vy: 0, heading: 0, state: 'warning', timer: WOLF_WARNING, den, target: -1, hit: 0, bonked: false }
   state.wolves.push(wolf)
   events.push({ type: 'wolfWarn', wolf: wolf.id })
 }
 
+/**
+ * v6: whether a new wolf attack may start now. Not once the home call has been given, nor in the few seconds
+ * before it, nor while the Home button leads the flock in: the walk home is the player's to plan, and a wolf
+ * chased off at the last moment must not cost the whole flock.
+ */
+export function wolvesMayStart(state: DayState): boolean {
+  return !state.home.called && !state.homing && state.time < state.home.departAt - HOME_CALL_LEAD - 2 && state.flock.out > 0
+}
+
+/** Day clock (seconds) at which the day's wolf `i` shows at the forest edge: spread through the middle of the day. */
+export function wolfTime(state: DayState, i: number): number {
+  return state.length * (WOLF_FROM + i * WOLF_SPACING)
+}
+
 export function stepWolves(state: DayState, dt: number, events: DayEvent[]): void {
-  const duskAt = state.length * DUSK_AT
-  while (state.wolvesSpawned < state.recipe.wolves && state.time >= duskAt + state.wolvesSpawned * WOLF_STAGGER) {
-    spawn(state, denFor(state, state.wolvesSpawned), events)
+  const mayStart = wolvesMayStart(state)
+  while (state.wolvesSpawned < state.recipe.wolves && state.time >= wolfTime(state, state.wolvesSpawned)) {
+    // A wolf whose time comes after the home call stays in the wood: it is not owed later.
+    if (mayStart) spawn(state, denFor(state, state.wolvesSpawned), events)
     state.wolvesSpawned++
   }
   // The alpine meadow's price: a flock grazing there draws a wolf from the near forest long before dusk.
   const prize = state.valley.patches.find((p) => p.prize)
-  if (prize && !state.prizeWolf && state.time >= state.length * PRIZE_WOLF_AT && Math.hypot(state.flock.x - prize.x, state.flock.y - prize.y) < prize.r + 12 && state.flock.out > 0) {
+  if (prize && mayStart && !state.prizeWolf && state.time >= state.length * PRIZE_WOLF_AT && Math.hypot(state.flock.x - prize.x, state.flock.y - prize.y) < prize.r + 12 && state.flock.out > 0) {
     state.prizeWolf = true
     spawn(state, prizeDen(prize), events)
   }
@@ -153,13 +179,14 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
         moveWolf(wolf, hide.x, hide.y, WOLF_FLEE_SPEED, dt)
         if (Math.hypot(hide.x - wolf.x, hide.y - wolf.y) < 1.5) {
           wolf.state = 'waiting'
-          wolf.timer = WOLF_REST
+          wolf.timer = wolf.bonked ? WOLF_BONK_REST : WOLF_REST
+          wolf.bonked = false
         }
         break
       }
       case 'waiting':
         wolf.timer -= dt
-        if (wolf.timer <= 0) {
+        if (wolf.timer <= 0 && mayStart) {
           wolf.den = denFor(state, wolf.id)
           wolf.x = wolf.den.x
           wolf.y = wolf.den.y
@@ -192,6 +219,8 @@ function bonk(state: DayState, wolf: Wolf, events: DayEvent[]): void {
   // The pursuit is over: he walks back to his sheep (decision log, v5).
   if (sh.chase === wolf.id) returnToFlock(state)
   wolf.hit = HIT_SECONDS
+  // A wolf that got the crook stays away a good while (in 'waiting' after it reaches the wood).
+  wolf.bonked = true
   events.push({ type: 'bonk', wolf: wolf.id }, { type: 'wolfScared', wolf: wolf.id })
 }
 

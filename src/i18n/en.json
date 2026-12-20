@@ -6,7 +6,7 @@
   "newGame": "New game",
   "day": "Day {day}",
   "lambs": "+{n} lambs",
-  "wolves": "Wolves at dusk",
+  "wolves": "Wolves about",
   "go": "Go",
   "home": "Home",
   "lost": "Ran off",
@@ -32,7 +32,7 @@
   "upgrade.dog2.name": "Second dog",
   "upgrade.dog2.text": "Two dogs fetch strays and chase wolves.",
   "noWebgl": "This game needs WebGL. Try another browser.",
-  "hintKeys": "Click the shepherd, then where to go · WASD walk · Space whistle",
+  "hintKeys": "Click the shepherd, then where to go · WASD walk · Space whistle · H home",
   "shepherd": "Shepherd",
   "sheepOut": "Sheep in the flock",
   "sunArc": "Time of day",
@@ -63,5 +63,12 @@
   "sheepHome": "Sheep home",
   "map": "Map",
   "wolfComing": "Wolf coming",
-  "tapWolf": "Tap the wolf: the shepherd runs at it"
+  "tapWolf": "Tap the wolf: the shepherd runs at it",
+  "untilNight": "Time until night",
+  "goHome": "Home",
+  "goHomeLabel": "Lead the flock home",
+  "homeCall": "Time to head home!",
+  "headHomeNow": "Go home now!",
+  "headingHome": "Heading home",
+  "homeIn": "Home in"
 }

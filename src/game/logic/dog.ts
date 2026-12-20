@@ -74,7 +74,7 @@ export function stepDogs(state: DayState, dt: number, events: DayEvent[]): void 
     }
 
     // Then the farthest stray (a whistle makes the dog stricter).
-    const limit = (homeward ? 6 : flock.spread * 1.5 + STRAY_EXTRA) * (state.whistle.active > 0 ? 0.6 : 1)
+    const limit = (homeward ? 6 : flock.spread * 1.5 + STRAY_EXTRA) * (state.whistle.active > 0 || state.homing ? 0.6 : 1)
     let stray = -1
     let strayDist = limit
     for (const s of state.sheep) {

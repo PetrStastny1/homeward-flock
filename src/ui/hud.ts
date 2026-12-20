@@ -1,4 +1,4 @@
-import { DUSK_AT, GOLDEN_AT, NIGHT_GRACE, SHEARS_BONUS, WHISTLE_COOLDOWN, WOOL_CAP, WOOL_PRICE } from '../game/logic/config.ts'
+import { DUSK_AT, GOLDEN_AT, HOME_CALL_LEAD, NIGHT_GRACE, SHEARS_BONUS, WHISTLE_COOLDOWN, WOOL_CAP, WOOL_PRICE } from '../game/logic/config.ts'
 import { dayFraction, homeward, type DayState } from '../game/logic/day.ts'
 import type { Pasture } from '../game/render3d/pasture.ts'
 import { t } from '../i18n/i18n.ts'
@@ -31,6 +31,8 @@ export class Hud {
   readonly root: HTMLElement
   readonly whistle: HTMLButtonElement
   readonly pause: HTMLButtonElement
+  /** v6: one tap leads the flock home along the best path. Always there; big and glowing from the home call. */
+  readonly homeButton: HTMLButtonElement
   readonly minimap = new Minimap()
   /** A tap on a wolf's edge marker: the shepherd sprints at that wolf. */
   onWolfTap: ((wolf: number) => void) | null = null
@@ -38,6 +40,19 @@ export class Hud {
   wallet = 0
   shears = false
   private readonly sunDot: SVGCircleElement
+  /** The latest safe departure on the sun arc (a little house), moving live with the flock. */
+  private readonly departTick: SVGGElement
+  private readonly clock: HTMLElement
+  private readonly nightTime: HTMLElement
+  private readonly nightIcon: HTMLElement
+  private readonly homeRow: HTMLElement
+  private readonly homeLabel: HTMLElement
+  private readonly homeTime: HTMLElement
+  private readonly banner: HTMLElement
+  private readonly bannerText: HTMLElement
+  private readonly warm: HTMLElement
+  private shownNight = ''
+  private shownHomeText = ''
   private readonly sheepCount: HTMLElement
   private readonly homeCount: HTMLElement
   private readonly woolCount: HTMLElement
@@ -133,7 +148,30 @@ export class Hud {
     this.sunDot.setAttribute('r', '11')
     this.sunDot.setAttribute('stroke', '#7a4b10')
     this.sunDot.setAttribute('stroke-width', '3')
-    sun.append(this.sunDot)
+    this.departTick = document.createElementNS(svgNs, 'g')
+    this.departTick.setAttribute('class', 'depart-tick')
+    this.departTick.innerHTML = '<circle r="9" fill="#fff7e8" stroke="#5e3b1c" stroke-width="2.5"/><path d="M-5 1l5-5 5 5v5h-10z" fill="#c88b4f" stroke="#5e3b1c" stroke-width="1.6" stroke-linejoin="round"/>'
+    sun.append(this.departTick, this.sunDot)
+    // v6 timer: time left until night (real seconds) and, under it, the countdown to the latest safe departure.
+    this.clock = document.createElement('div')
+    this.clock.className = 'clock'
+    const timer = document.createElement('div')
+    timer.className = 'timer'
+    timer.setAttribute('role', 'timer')
+    this.label(timer, 'untilNight')
+    this.nightIcon = icon('moon')
+    this.nightTime = document.createElement('span')
+    this.nightTime.dataset.testid = 'night-timer'
+    timer.append(this.nightIcon, this.nightTime)
+    this.homeRow = document.createElement('div')
+    this.homeRow.className = 'home-timer'
+    this.homeRow.dataset.testid = 'home-timer'
+    this.homeLabel = document.createElement('span')
+    this.homeLabel.className = 'home-label'
+    this.homeTime = document.createElement('span')
+    this.homeTime.className = 'home-secs'
+    this.homeRow.append(icon('pen', 'icon small'), this.homeLabel, this.homeTime)
+    this.clock.append(sun, timer, this.homeRow)
 
     this.pause = document.createElement('button')
     this.pause.type = 'button'
@@ -144,7 +182,7 @@ export class Hud {
     const corner = document.createElement('div')
     corner.className = 'corner'
     corner.append(this.pause, this.minimap.root)
-    top.append(chips, sun, corner)
+    top.append(chips, this.clock, corner)
 
     this.whistle = document.createElement('button')
     this.whistle.type = 'button'
@@ -156,17 +194,43 @@ export class Hud {
     face.append(icon('whistle'))
     this.whistle.append(face)
 
+    this.homeButton = document.createElement('button')
+    this.homeButton.type = 'button'
+    this.homeButton.className = 'home-button'
+    this.label(this.homeButton, 'goHomeLabel')
+    this.homeButton.dataset.testid = 'home-button'
+    const homeFace = document.createElement('span')
+    homeFace.className = 'home-face'
+    const homeText = document.createElement('span')
+    homeText.className = 'home-text'
+    homeText.textContent = t('goHome')
+    this.labelled.push({ node: homeText, key: 'goHome', attr: 'textContent' })
+    homeFace.append(icon('pen'), homeText)
+    this.homeButton.append(homeFace)
+
+    // The home call without sound: a banner, a warm glow round the screen, and the Home button and pen pulse.
+    this.banner = document.createElement('div')
+    this.banner.className = 'home-banner'
+    this.banner.dataset.testid = 'home-banner'
+    this.banner.setAttribute('role', 'status')
+    this.bannerText = document.createElement('span')
+    this.banner.append(icon('pen'), this.bannerText)
+    this.banner.hidden = true
+    this.warm = document.createElement('div')
+    this.warm.className = 'warm-glow'
+    this.warm.hidden = true
+
     this.markers = document.createElement('div')
     this.markers.style.position = 'absolute'
     this.markers.style.inset = '0'
-    this.homeMarker = this.marker('home', 'lantern')
+    this.homeMarker = this.marker('home', 'pen')
     this.homeMarker.dataset.testid = 'home-marker'
     this.hint = document.createElement('div')
     this.hint.className = 'hint'
     this.hintText = document.createTextNode(keyboard ? t('hintKeys') : t('hintTap'))
     this.hint.dataset.testid = 'hint'
     this.hint.append(icon('hand'), this.hintText)
-    root.append(this.markers, top, this.whistle, this.hint)
+    root.append(this.warm, this.markers, top, this.whistle, this.homeButton, this.banner, this.hint)
     if (keyboard) {
       this.keysHint = document.createElement('div')
       this.keysHint.className = 'keys-hint'
@@ -181,15 +245,34 @@ export class Hud {
     this.labelled.push({ node, key, attr })
   }
 
+  /** v6 home call: the banner with the home icon and the warm glow (the visual horn; most people play muted). */
+  homeCall(reduceMotion: boolean): void {
+    this.bannerText.textContent = t('homeCall')
+    this.banner.hidden = false
+    this.banner.classList.remove('show')
+    void this.banner.offsetWidth
+    this.banner.classList.add('show')
+    this.warm.hidden = false
+    this.warm.classList.toggle('still', reduceMotion)
+    clearTimeout(this.bannerTimer)
+    this.bannerTimer = setTimeout(() => (this.banner.hidden = true), 4200)
+  }
+
+  private bannerTimer: ReturnType<typeof setTimeout> | undefined
+
   /** After a language change in the settings. */
   relabel(): void {
-    for (const l of this.labelled) l.node.setAttribute(l.attr, t(l.key))
+    for (const l of this.labelled) {
+      if (l.attr === 'textContent') l.node.textContent = t(l.key)
+      else l.node.setAttribute(l.attr, t(l.key))
+    }
+    this.shownHomeText = ''
     this.hintText.data = ''
     if (this.keysHint) this.keysHint.textContent = t('hintKeys')
     this.minimap.root.setAttribute('aria-label', t('map'))
   }
 
-  private marker(kind: 'wolf' | 'home', iconName: 'wolfHead' | 'lantern'): HTMLElement {
+  private marker(kind: 'wolf' | 'home', iconName: 'wolfHead' | 'pen'): HTMLElement {
     const m = document.createElement('div')
     m.className = `marker ${kind}`
     const pointer = document.createElement('div')
@@ -221,6 +304,7 @@ export class Hud {
     this.sunDot.setAttribute('fill', f < GOLDEN_AT ? '#ffd25e' : f < DUSK_AT ? '#ffa94a' : '#f3f0ff')
     // After sunset the moon waits at the end of the arc, shrinking with the moonlit grace.
     this.sunDot.setAttribute('r', state.night ? `${(5 + 6 * Math.max(0, 1 - (state.time - state.length) / NIGHT_GRACE)).toFixed(1)}` : '11')
+    this.updateClock(state)
     this.hint.hidden = state.started
     const hint = this.keyboard ? t('hintKeys') : selected ? t('hintTarget') : t('hintTap')
     if (this.hintText.data !== hint) this.hintText.data = hint
@@ -306,11 +390,53 @@ export class Hud {
       this.place(m, tiny ? head : pasture.toScreen(wolf.x, wolf.y, width, height, 1), width, height, true)
     })
     const late = homeward(state)
-    if (f >= GOLDEN_AT || late !== 'ok') {
+    const calling = state.home.called && state.flock.out > 0
+    this.homeMarker.classList.toggle('call', calling && late !== 'late')
+    if (f >= GOLDEN_AT || late !== 'ok' || calling) {
       const gateX = (state.valley.gate.x0 + state.valley.gate.x1) / 2
       this.place(this.homeMarker, pasture.toScreen(gateX, state.valley.gate.y, width, height, 3), width, height, false)
-      this.homeMarker.classList.toggle('late', late !== 'ok')
+      this.homeMarker.classList.toggle('late', late === 'late')
     } else this.homeMarker.hidden = true
+  }
+
+  /** v6: the timer (until night, until the safe departure), the house on the sun arc, the Home button's state. */
+  private updateClock(state: DayState): void {
+    const out = state.flock.out > 0
+    const toNight = state.length - state.time
+    // After sunset the timer runs on in moonlight: the grace left, in the dusk colour.
+    const night = toNight <= 0
+    const nightText = clockText(night ? Math.max(0, toNight + NIGHT_GRACE) : toNight)
+    if (nightText !== this.shownNight) {
+      this.shownNight = nightText
+      this.nightTime.textContent = nightText
+    }
+    this.clock.classList.toggle('night', night)
+    const left = state.home.departAt - state.time
+    let mode: 'calm' | 'soon' | 'call' | 'now' | 'going' | 'in' = 'calm'
+    if (!out) mode = 'in'
+    else if (state.homing) mode = 'going'
+    else if (left <= 0) mode = 'now'
+    else if (left <= HOME_CALL_LEAD) mode = 'call'
+    else if (left <= 20) mode = 'soon'
+    this.homeRow.dataset.mode = mode
+    this.homeRow.hidden = mode === 'in'
+    const label = mode === 'now' ? t('headHomeNow') : mode === 'going' ? t('headingHome') : t('homeIn')
+    const secs = mode === 'now' || mode === 'going' ? '' : clockText(left)
+    if (label + secs !== this.shownHomeText) {
+      this.shownHomeText = label + secs
+      this.homeLabel.textContent = label
+      this.homeTime.textContent = secs
+    }
+    const at = arcPoint(Math.max(0, Math.min(1, state.home.departAt / state.length)))
+    this.departTick.setAttribute('transform', `translate(${at.x.toFixed(1)} ${at.y.toFixed(1)})`)
+    this.departTick.classList.toggle('call', out && (mode === 'call' || mode === 'now'))
+    this.departTick.style.display = out ? '' : 'none'
+    // The Home button: always there; big and glowing from the home call; lit while it leads the flock in.
+    this.homeButton.toggleAttribute('data-calling', out && !state.homing && (mode === 'call' || mode === 'now'))
+    this.homeButton.toggleAttribute('data-on', state.homing && out)
+    this.homeButton.hidden = !out && state.started
+    // The warm glow fades once the flock is on its way.
+    if (!out || state.homing) this.warm.hidden = true
   }
 
   /** On screen: a ring at the point (only for `ring`). Off screen: a marker clamped to the edge, its arrow pointing out. */
@@ -346,4 +472,10 @@ export class Hud {
     pointer.hidden = on
     pointer.style.transform = `rotate(${(angle + Math.PI / 2).toFixed(3)}rad)`
   }
+}
+
+/** Seconds as m:ss (rounded up, so 0:00 shows only when the time is really up). */
+export function clockText(seconds: number): string {
+  const s = Math.max(0, Math.ceil(seconds))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }

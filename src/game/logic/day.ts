@@ -1,8 +1,9 @@
-import { DAY_SECONDS, DUSK_AT, GOLDEN_AT, GRASS_REGROW, NIGHT_GRACE, NIGHT_HOME_RADIUS, PEN, PURSUIT_REPLAN, PURSUIT_TIMEOUT, SHEPHERD_ACCEL, SHEPHERD_SPEED, STEP, WHISTLE_COOLDOWN, WHISTLE_SECONDS, recipeForDay, type DayRecipe, type UpgradeId } from './config.ts'
+import { DAY_SECONDS, DUSK_AT, GOLDEN_AT, GRASS_REGROW, HOME_CALL_LEAD, HOME_WALK, NIGHT_GRACE, NIGHT_HOME_RADIUS, NIGHT_STRAY_EVERY, NIGHT_STRAY_FROM, PEN, PURSUIT_REPLAN, PURSUIT_TIMEOUT, SHEPHERD_ACCEL, SHEPHERD_SPEED, STEP, WHISTLE_COOLDOWN, WHISTLE_SECONDS, recipeForDay, type DayRecipe, type UpgradeId } from './config.ts'
 import { stepDogs } from './dog.ts'
-import { flockCentre, stepSheep } from './flock.ts'
+import { boltSheep, flockCentre, stepSheep } from './flock.ts'
 import { seeded, type Rng } from './rng.ts'
 import { clearLine, findPath } from './path.ts'
+import { homeGoal, updateHomeTrip } from './home.ts'
 import { PURSUIT_SPEED, pursuable, pursuitAim, returnToFlock, startPursuit } from './pursuit.ts'
 import { createValley, pushOut, type Valley } from './valley.ts'
 import type { Vec } from './vec.ts'
@@ -48,6 +49,8 @@ export interface Sheep extends Body {
   following: boolean
   wander: number
   bolt: Vec | null
+  /** v6: slipped off in the dark after sunset (counts as left out, not as taken by a wolf). */
+  strayed: boolean
 }
 
 export type DogJob = 'heel' | 'fetch' | 'wolf' | 'command'
@@ -72,6 +75,8 @@ export interface Wolf extends Body {
   target: number
   /** Seconds left of the knock-back after the crook hit it (it flees fast, tail down). */
   hit: number
+  /** Got the crook on this visit: rests WOLF_BONK_REST in the wood instead of WOLF_REST. */
+  bonked: boolean
 }
 
 export interface DayInput {
@@ -86,6 +91,8 @@ export interface DayInput {
   goto?: Vec | null
   /** A tap on a wolf: the shepherd goes after it and gives it the crook. */
   chase?: number | null
+  /** The Home button: the shepherd leads the flock home along the best path (a ground tap, hold or keys cancel it). */
+  home?: boolean
 }
 
 export const NO_INPUT: DayInput = { target: null, dir: null, whistle: false, sendDog: null }
@@ -98,6 +105,10 @@ export type DayEvent =
   | { type: 'golden' }
   | { type: 'dusk' }
   | { type: 'night' }
+  /** A few seconds before the latest safe departure: horn, banner, glowing Home button, pen pulse. */
+  | { type: 'homeCall' }
+  /** The Home button was pressed: the shepherd sets off for the pen. */
+  | { type: 'homing' }
   | { type: 'wolfWarn'; wolf: number }
   | { type: 'wolfScared'; wolf: number }
   /** The shepherd sets off after a wolf: a tap on it, or the assist (`auto`) when it grabs a sheep near him. */
@@ -152,6 +163,14 @@ export interface DayState {
   golden: boolean
   dusk: boolean
   night: boolean
+  /**
+   * v6: the walk home. `travel` seconds from the flock to the pen, `departAt` the day clock of the latest safe
+   * departure (sunset minus the walk), re-planned every HOME_REPLAN s from `checkedAt`; `called` once the home
+   * call has been given.
+   */
+  home: { travel: number; departAt: number; checkedAt: number; called: boolean }
+  /** The Home button is on: the shepherd leads the flock to the pen; a wolf tap interrupts it, then it resumes. */
+  homing: boolean
 }
 
 export interface DayOptions {
@@ -193,6 +212,7 @@ export function createDay(options: DayOptions): DayState {
       following: false,
       wander: rand() * Math.PI * 2,
       bolt: null,
+      strayed: false,
     })
   }
   const dogCount = upgrades.includes('dog2') ? 2 : 1
@@ -225,8 +245,11 @@ export function createDay(options: DayOptions): DayState {
     golden: false,
     dusk: false,
     night: false,
+    home: { travel: 0, departAt: DAY_SECONDS, checkedAt: -1, called: false },
+    homing: false,
   }
   state.flock = flockCentre(state)
+  updateHomeTrip(state, [])
   return state
 }
 
@@ -253,7 +276,7 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
   const dt = STEP
   if (!state.started) {
     // The sun waits for the first move, so reading the scene costs no daylight.
-    if (!input.target && !(input.dir && (input.dir.x || input.dir.y)) && !input.sendDog && !input.whistle && !input.goto && input.chase == null) return
+    if (!input.target && !(input.dir && (input.dir.x || input.dir.y)) && !input.sendDog && !input.whistle && !input.goto && input.chase == null && !input.home) return
     state.started = true
   }
   state.time += dt
@@ -287,6 +310,7 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
   }
 
   state.flock = flockCentre(state)
+  updateHomeTrip(state, events)
   regrow(state)
   stepSheep(state, dt, events)
   stepDogs(state, dt, events)
@@ -304,8 +328,29 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
     state.night = true
     events.push({ type: 'night' })
   }
+  if (state.night) strayInTheDark(state, events)
   // Sunset is not the end: a short moonlit walk home, with the wolves still about.
   if (state.homeFor >= 1.2 || state.time >= state.length + NIGHT_GRACE) finishDay(state, events)
+}
+
+/** v6: after sunset the sheep farthest out loses the flock every NIGHT_STRAY_EVERY s (see config). */
+function strayInTheDark(state: DayState, events: DayEvent[]): void {
+  const since = state.time - state.length
+  if (Math.floor(since / NIGHT_STRAY_EVERY) === Math.floor((since - STEP) / NIGHT_STRAY_EVERY) || since < NIGHT_STRAY_EVERY) return
+  const gateX = (state.valley.gate.x0 + state.valley.gate.x1) / 2
+  let far: Sheep | null = null
+  let farDist = NIGHT_STRAY_FROM
+  for (const s of state.sheep) {
+    if (s.state !== 'out') continue
+    const d = Math.hypot(s.x - gateX, s.y - state.valley.gate.y)
+    if (d > farDist) {
+      farDist = d
+      far = s
+    }
+  }
+  if (!far) return
+  boltSheep(far, gateX, state.valley.gate.y, events)
+  far.strayed = true
 }
 
 /** Steps between grass regrowth passes (twice a second is plenty, and keeps the loop cheap). */
@@ -325,7 +370,15 @@ const ARRIVE = 0.4
 function moveShepherd(state: DayState, input: DayInput, dt: number, events: DayEvent[]): void {
   const s = state.shepherd
   s.swing = Math.max(0, s.swing - dt)
+  if (input.home && !state.homing) {
+    state.homing = true
+    s.chase = -1
+    s.dest = null
+    s.path = []
+    events.push({ type: 'homing' })
+  }
   if (input.goto) {
+    state.homing = false
     s.chase = -1
     if (Math.hypot(input.goto.x - s.x, input.goto.y - s.y) < 1.2) {
       // A tap on the shepherd himself: stop here.
@@ -356,6 +409,7 @@ function moveShepherd(state: DayState, input: DayInput, dt: number, events: DayE
     s.dest = null
     s.path = []
     s.chase = -1
+    state.homing = false
   } else if (input.target) {
     // Held finger (quick move): analogue, a finger right on the shepherd stands him still.
     const dx = input.target.x - s.x
@@ -369,6 +423,7 @@ function moveShepherd(state: DayState, input: DayInput, dt: number, events: DayE
     s.dest = null
     s.path = []
     s.chase = -1
+    state.homing = false
   } else if (s.chase >= 0) {
     const wolf = state.wolves[s.chase]
     s.chaseFor += dt
@@ -392,6 +447,22 @@ function moveShepherd(state: DayState, input: DayInput, dt: number, events: DayE
       // Full sprint all the way: the crook lands from SHEPHERD_SCARE, before he would need to brake.
       steerBy(next.x, next.y, -10, PURSUIT_SPEED)
     }
+  } else if (state.homing) {
+    // The Home button: lead the flock to the pen along the best path, at a pace the flock can keep.
+    const goal = homeGoal(state)
+    if (!s.dest || Math.hypot(s.dest.x - goal.x, s.dest.y - goal.y) > 0.5) {
+      s.path = findPath(state.valley, s, goal)
+      s.dest = goal
+    }
+    while (s.path.length > 1 && Math.hypot(s.path[0].x - s.x, s.path[0].y - s.y) < 1.2) s.path.shift()
+    const next = s.path[0] ?? goal
+    const { flock, valley } = state
+    const gateX = (valley.gate.x0 + valley.gate.x1) / 2
+    // He waits for a flock that has fallen behind (after a wolf, say), but walks on through the last stretch.
+    const lag = Math.max(0, Math.hypot(flock.x - s.x, flock.y - s.y) - flock.spread)
+    const nearGate = Math.hypot(gateX - s.x, valley.gate.y - s.y) < 12
+    const pace = flock.out === 0 || nearGate ? 1 : Math.min(1, Math.max(0, (16 - lag) / 8))
+    if (Math.hypot(goal.x - s.x, goal.y - s.y) > ARRIVE) steerBy(next.x, next.y, s.path.length <= 1 ? 0 : -10, HOME_WALK * pace)
   } else if (s.dest) {
     // Skip waypoints already reached; slow down only into the last one.
     while (s.path.length > 1 && Math.hypot(s.path[0].x - s.x, s.path[0].y - s.y) < 1.2) s.path.shift()
@@ -426,7 +497,7 @@ export function finishDay(state: DayState, events: DayEvent[]): void {
       home++
       wool += s.wool
       if (nearHome) slippedIn++
-    } else if (s.state === 'out') ranAway++
+    } else if (s.state === 'out' || s.strayed) ranAway++
     else chased++
   }
   const allHome = home === state.sheep.length
@@ -436,22 +507,14 @@ export function finishDay(state: DayState, events: DayEvent[]): void {
   events.push({ type: 'end' })
 }
 
-/** Flock pace on the way home, metres per second, with stops and the squeeze through the gate. */
-const HOMEWARD_PACE = 4
-const HOMEWARD_SLACK = 8
-
 /**
- * Whether the flock can still make it home before dark from where it is: 'ok', 'go' (time to set off now),
- * or 'late'. Drives the lantern marker, so leaving too late is the player's call, never a surprise.
+ * Whether the flock can still make it home before dark from where it is: 'ok', 'go' (the home call: time to set
+ * off), or 'late' (even the moonlit grace will not cover the walk). Read from the live home trip (home.ts).
  */
 export function homeward(state: DayState): 'ok' | 'go' | 'late' {
-  const { flock, valley } = state
-  if (flock.out === 0) return 'ok'
-  const gateX = (valley.gate.x0 + valley.gate.x1) / 2
-  const need = Math.hypot(flock.x - gateX, flock.y - valley.gate.y) / HOMEWARD_PACE
-  // 'go' aims at sunset; only missing the moonlit grace as well counts as 'late'.
-  const toSunset = state.length - state.time
-  if (toSunset + NIGHT_GRACE < need) return 'late'
-  if (toSunset < need + HOMEWARD_SLACK) return 'go'
+  if (state.flock.out === 0) return 'ok'
+  const { travel, departAt } = state.home
+  if (state.time + travel > state.length + NIGHT_GRACE) return 'late'
+  if (state.time >= departAt - HOME_CALL_LEAD) return 'go'
   return 'ok'
 }

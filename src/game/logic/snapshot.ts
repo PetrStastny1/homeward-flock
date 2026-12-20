@@ -36,5 +36,10 @@ export function restoreDay(snapshot: DaySnapshot): DayState | null {
   // v4 saves have no pursuit clock or assist flag.
   state.shepherd.chaseFor ??= 0
   state.assist ??= true
+  // v5 saves have no home trip or homing flag.
+  state.home ??= { travel: 0, departAt: state.length, checkedAt: -1, called: false }
+  state.homing ??= false
+  for (const w of state.wolves) w.bonked ??= false
+  for (const s of state.sheep) s.strayed ??= false
   return state
 }

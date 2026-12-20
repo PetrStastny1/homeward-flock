@@ -36,6 +36,7 @@ export const ICONS = {
   motion: svg('<path d="M6 30c6-12 12-12 18 0s12 12 18 0" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>'),
   globe: svg('<circle cx="24" cy="24" r="17" fill="none" stroke="currentColor" stroke-width="4"/><path d="M7 24h34M24 7c-8 9-8 25 0 34M24 7c8 9 8 25 0 34" fill="none" stroke="currentColor" stroke-width="3"/>'),
   pen: svg('<path d="M6 40V18l18-10 18 10v22" fill="#c88b4f" stroke="#3b2c20" stroke-width="3" stroke-linejoin="round"/><path d="M12 40V26h24v14" fill="none" stroke="#3b2c20" stroke-width="3"/><path d="M12 32h24" stroke="#3b2c20" stroke-width="3"/>'),
+  moon: svg('<path d="M30 6a18 18 0 1 0 12 28A15 15 0 0 1 30 6z" fill="#f3f0ff" stroke="#4a4f86" stroke-width="3" stroke-linejoin="round"/>'),
   arrow: svg('<path d="M24 6l14 18h-8v18H18V24h-8z" fill="currentColor"/>'),
 } as const
 

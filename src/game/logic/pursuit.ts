@@ -77,6 +77,8 @@ export function returnToFlock(state: DayState): void {
   s.chaseFor = 0
   s.dest = null
   s.path = []
+  // With the Home button on, he picks the walk home up again from here (day.ts re-plans the path).
+  if (state.homing) return
   const { flock } = state
   if (flock.out === 0) return
   const dx = s.x - flock.x

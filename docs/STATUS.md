@@ -1,10 +1,33 @@
 # Status: Homeward Flock prototype
 
-Updated 2026-12-20 (v5 on branch `prototype-v2`: the shepherd pursues a tapped wolf, leading it instead of running at where it was; after Petr played v4).
+Updated 2026-12-20 (v6 on branch `prototype-v2`: time to go home: timer, home call that works muted, one-tap Home, wolves mid-day; after Petr played v5).
 
 - **Goal:** a 2–3 day prototype of one day on the pasture, to decide go/kill against the critic's conditions in /home/claude/research/pastyr-posudek.md (section B.6, point 7).
 - **Repo:** https://github.com/PetrStastny1/homeward-flock. Work on `prototype-v2`; `main` is fast-forwarded to it. The site (`gh-pages`) is deployed by the coordinator from `dist/` (relative base).
 - **Run:** `npm run dev`, then open the printed URL. `?lang=cs|en`, `?sheep=40` (flock size override), `?test` (hooks for tools), `?manual` (stepped clock for captures), `?procedural` (skip the glTF characters).
+
+## v6 (Petr's feedback on v5)
+
+Petr: "Dobrý, ale já tam hraju a odháním vlky a pak se nestihnu vrátit do ohrady." Then: most people play with the sound off, so every cue must work without audio; and he wants a clear timer, not just the sun arc.
+
+- **Safe departure** (`src/game/logic/home.ts`, pure). The walk home is measured along the real path (A*, round rocks, the stream and the pen fence) from the flock to the pen, at the homing pace (5.2 m/s) plus 4 s slack; the latest safe departure is sunset minus that. Re-planned every 0.5 s, so it moves live. `homeward()` (pen marker) now reads it too.
+- **Timer** (HUD, under a smaller sun arc): time until night as m:ss (real seconds; after sunset the moonlit grace, in dusk blue), and under it "Home in 0:35" counting to the safe departure: calm, amber from 20 s, red and pulsing from the home call, then "Go home now!"; green "Heading home" while the Home button leads. A little house on the sun arc marks the safe departure, moving live, gold and pulsing at the call.
+- **Home call** 6 s before the safe departure (once; event `homeCall`): a big gold banner with the pen icon, a warm orange glow round the screen edges (three slow pulses, then steady until the flock sets off), the Home button grows and glows, the pen pulses gold on the minimap, the pen edge arrow turns gold and pulses, a phone vibration (where supported), and a horn (synthesised). All visual cues work with the sound off; the wolf warning also vibrates now.
+- **Home button** (bottom left, always there; `H` on a keyboard). One tap: the shepherd walks the A* path into the pen at 5.4 m/s, waiting (slowing to a stop) when the flock falls more than ~16 m behind; the flock follows tight like a whistle regroup and 25 % faster, no grazing detours, stragglers follow fully; the dog is strict about strays. A sheep that walks into the pen counts even if it never left the gate area. A ground tap, hold or keys cancel it. A wolf tap interrupts it; after the bonk (or give-up) he picks the walk home up again by himself.
+- **Fairer wolves.** Wolves come in the middle of the day (wolf i at 20 % + 14 % × i of the day: 20, 34, 48 s), not at dusk. No new attack (first show, return or the alpine meadow's wolf) once the home call has come (or in the 2 s before it), or while Home leads. A wolf that got the crook stays in the wood 30 s (a dog-chased one 10 s, was 4). Pursuit gives up after 8 s (was 12). While the shepherd pursues a wolf the flock stays put (the dog minds it) instead of trailing after him to the forest. A far-side wolf comes out on the near forest edge instead (no 70 m runs). Encounter cost for the human-like bot: mean 5.5 s, p90 8.6 s, max 11.1 s of day time.
+- **Dusk.** Moonlit grace 20 s (was 15). New: in the dark, every 2.5 s the sheep out farthest from the gate (≥ 15 m) slips off into the wood till morning (counts as left out). So lingering costs a few sheep, not the whole flock.
+- **Bots.** `human`: chases every wolf a second after it shows, never whistles, presses Home only on the home call (in the browser only once the screen shows it: glowing button or red countdown, i.e. muted). `linger`: the same, but presses Home 20 s after the call. `npm run sim -- 30 human` also prints the wolf encounter cost and when Home was pressed.
+- **Tests.** `home.test.ts`: the path-based travel time and detour round the pen, the live re-plan and the single home call, no attacks after the call, Home brings the flock in within the predicted time, a wolf tap interrupts Home and it resumes, a ground tap cancels it, human ≥ 90 % and linger loses some, the bonked wolf's rest. e2e: the timer, the home call without sound (banner, big glowing button, red countdown), Home leads the flock in, a wolf tap mid-way and the walk home resumes. `tools/capture/home-shots.ts` takes the phone screenshots.
+
+### Kill criteria, re-checked for v6
+
+| | Result |
+|---|---|
+| (b) day 3 on 390×844, one thumb, ≥ 80 % home | **Pass.** Logic, 30 runs × 3 days (`npm run sim`), sheep home on days 1 / 2 / 3: human 100 / 100 / 100 % (min 100 %; wool 29.0 / 20.5 / 14.5), linger (Home 20 s late) 90 / 92 / 93 % (2.1 left out a day), careful 100 / 100 / 99 % (wool day 3 43.4), naive 99 / 99 / 99 %, greedy 100 / 100 / 99 %. Browser: the human-like bot with real touch taps in the production build at DPR 2 (`STYLE=human tools/capture/thumb-browser.ts`; Home tapped only once the screen showed the call): day 1 20/20, day 2 26/26, day 3 32/32 (80 taps over three days). |
+| (c) 60 fps with 40 sheep | Not re-measured: the HUD adds a timer and the A* home path every 0.5 s (≈ 1 ms when the line to the pen is blocked). |
+| (a) the first minute is fun | **Needs Petr again.** |
+
+Note: the human-like player's wool is low on day 3 (14.5 vs 43 for the careful bot): chasing every wolf costs grazing time. Fine for "get home", but the next tuning question.
 
 ## v5 (Petr's feedback on v4)
 
@@ -118,7 +141,7 @@ Petr: the art was not good enough (sheep, dogs, wolves), the shepherd slid inste
 
 ## Open (in priority order)
 
-1. Petr to play v5: tap a wolf (or its arrow or map head) and the shepherd runs it down; the assist setting. Also still the v4 menu, camera, minimap and grazing progress.
+1. Petr to play v6 (muted): the timer, the home call, the Home button; then v5's wolf pursuit, v4's menu, camera, minimap and grazing progress.
 2. Human playtest on a mid Android phone: first-minute fun, real fps with the ≈ 270 k-triangle scene.
 3. Sound is still synthesised placeholder (the bonk and yelp too); real samples before any portal build.
 4. Not in the prototype: CrazyGames/Poki adapter, music, onboarding beyond the hint, a 60-day economy simulation, more valleys.

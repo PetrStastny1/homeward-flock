@@ -16,6 +16,9 @@
   --danger: #e0583a;
   --enemy: #b3261c;
   --enemy-bright: #ff4a32;
+  /* v6 home call: the warm evening glow and the amber of a countdown running low. */
+  --amber: #f08a1c;
+  --warm-glow: rgba(255, 150, 40, 0.55);
   --shadow: 0 6px 0 rgba(58, 42, 28, 0.25), 0 14px 28px rgba(40, 30, 20, 0.25);
 
   --font: ui-rounded, 'SF Pro Rounded', 'Nunito', 'Segoe UI', system-ui, sans-serif;

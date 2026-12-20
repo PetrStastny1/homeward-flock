@@ -85,6 +85,17 @@ function fingerSpread(): number {
 let pendingWhistle = false
 let pendingGoto: { x: number; y: number } | null = null
 let pendingChase: number | null = null
+let pendingHome = false
+
+/** A short buzz on phones that support it: the cues must work with the sound off (most people play muted). */
+function buzz(pattern: number | number[]): void {
+  if (reduceMotion()) return
+  try {
+    navigator.vibrate?.(pattern)
+  } catch {
+    // Not allowed here (no user gesture yet, or a desktop): the visual cue carries it alone.
+  }
+}
 /** The shepherd is selected (tap on him): a gold ring, and on desktop a ghost follows the pointer. */
 let selected = false
 /** The pointer that steers by holding (quick move): the first one down, once it is held or dragged. */
@@ -111,7 +122,8 @@ function keyDir(): { x: number; y: number } | null {
 
 /** Input for the next logic steps; one-shot actions go to the first step only. */
 function currentInput(): DayInput {
-  const input: DayInput = { target: steerTarget(), dir: keyDir(), whistle: pendingWhistle, sendDog: null, goto: pendingGoto, chase: pendingChase }
+  const input: DayInput = { target: steerTarget(), dir: keyDir(), whistle: pendingWhistle, sendDog: null, goto: pendingGoto, chase: pendingChase, home: pendingHome }
+  pendingHome = false
   pendingWhistle = false
   pendingGoto = null
   pendingChase = null
@@ -263,7 +275,8 @@ addEventListener('keydown', (e) => {
   } else if (e.code === 'Space') {
     e.preventDefault()
     pendingWhistle = true
-  } else if (e.code === 'Equal' || e.code === 'NumpadAdd') setZoom(userZoom / 1.15)
+  } else if (e.code === 'KeyH') pendingHome = true
+  else if (e.code === 'Equal' || e.code === 'NumpadAdd') setZoom(userZoom / 1.15)
   else if (e.code === 'Minus' || e.code === 'NumpadSubtract') setZoom(userZoom * 1.15)
 })
 addEventListener('keyup', (e) => keys.delete(e.code))
@@ -438,6 +451,15 @@ function startDay(resumed?: DayState): void {
     if (e.detail === 0) pendingWhistle = true
   })
   hud.pause.addEventListener('click', pause)
+  // The Home button: the shepherd leads the flock home along the best path.
+  hud.homeButton.addEventListener('pointerdown', (e) => {
+    e.stopPropagation()
+    sound.unlock()
+    pendingHome = true
+  })
+  hud.homeButton.addEventListener('click', (e) => {
+    if (e.detail === 0) pendingHome = true
+  })
   hud.wallet = progress.coins
   hud.shears = progress.upgrades.includes('shears')
   // The big map: a tap there sends the shepherd to that spot.
@@ -590,6 +612,7 @@ function react(events: DayEvent[]): void {
         break
       case 'wolfWarn':
         sound.howl()
+        buzz([60, 60, 60])
         break
       case 'bolt':
         sound.bleat(1.35)
@@ -597,6 +620,14 @@ function react(events: DayEvent[]): void {
       case 'rescued':
         sound.bleat(1.1)
         sound.coin()
+        break
+      case 'homeCall':
+        sound.horn()
+        buzz([120, 80, 220])
+        hud?.homeCall(reduceMotion())
+        break
+      case 'homing':
+        sound.select()
         break
       case 'night':
         sound.growl()
@@ -784,13 +815,13 @@ async function boot(): Promise<void> {
         thumb: (() => {
           let bot: ThumbBot | null = null
           let botDay: DayState | null = null
-          return (style: 'careful' | 'naive' | 'greedy') => {
+          return (style: 'careful' | 'naive' | 'greedy' | 'human' | 'linger') => {
             if (botDay !== day) {
               bot = createThumbBot(day.seed, style)
               botDay = day
             }
             const input = thumbInput(bot!, day)
-            return { target: input.target, whistle: input.whistle, goto: input.goto ?? null, chase: input.chase ?? null }
+            return { target: input.target, whistle: input.whistle, goto: input.goto ?? null, chase: input.chase ?? null, home: input.home ?? false }
           }
         })(),
       },

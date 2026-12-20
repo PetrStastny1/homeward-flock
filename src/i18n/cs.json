@@ -6,7 +6,7 @@
   "newGame": "Nová hra",
   "day": "Den {day}",
   "lambs": "+{n} jehňat",
-  "wolves": "Za soumraku vlci",
+  "wolves": "Vlci v okolí",
   "go": "Jdeme",
   "home": "Doma",
   "lost": "Utekly",
@@ -32,7 +32,7 @@
   "upgrade.dog2.name": "Druhý pes",
   "upgrade.dog2.text": "Dva psi přihánějí zatoulané ovce a plaší vlky.",
   "noWebgl": "Hra potřebuje WebGL. Zkus jiný prohlížeč.",
-  "hintKeys": "Klikni na pastýře a pak kam má jít · WASD chůze · mezerník písknutí",
+  "hintKeys": "Klikni na pastýře a pak kam má jít · WASD chůze · mezerník písknutí · H domů",
   "shepherd": "Pastýř",
   "sheepOut": "Ovce ve stádě",
   "sunArc": "Denní doba",
@@ -63,5 +63,12 @@
   "sheepHome": "Ovce doma",
   "map": "Mapa",
   "wolfComing": "Blíží se vlk",
-  "tapWolf": "Ťukni na vlka: pastýř k němu poběží"
+  "tapWolf": "Ťukni na vlka: pastýř k němu poběží",
+  "untilNight": "Čas do noci",
+  "goHome": "Domů",
+  "goHomeLabel": "Vést stádo domů",
+  "homeCall": "Čas vyrazit domů!",
+  "headHomeNow": "Hned domů!",
+  "headingHome": "Jdeme domů",
+  "homeIn": "Domů za"
 }

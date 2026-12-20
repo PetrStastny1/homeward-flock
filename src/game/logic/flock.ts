@@ -1,6 +1,7 @@
 import {
   DOG_FEAR,
   EAT_RATE,
+  HOME_HERD_BOOST,
   WOODS,
   GRAZE_MIN,
   HERD_SPEED,
@@ -97,7 +98,12 @@ export function boltSheep(s: Sheep, fromX: number, fromY: number, events: DayEve
 
 export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void {
   const { shepherd, valley, sheep } = state
-  const regroup = state.whistle.active > 0
+  // The Home button keeps the flock tight and moving like the whistle does, and a little quicker (HOME_HERD_BOOST).
+  // v6: while the shepherd runs after a wolf the flock stays where it is (the dog minds it) instead of trailing
+  // after him to the forest; he walks back to it, or picks the walk home up again, afterwards.
+  const minding = shepherd.chase < 0
+  const homing = state.homing && minding
+  const regroup = (state.whistle.active > 0 && minding) || homing
   const gateX = (valley.gate.x0 + valley.gate.x1) / 2
   const gateY = valley.gate.y
   const shepherdHome = insidePen(shepherd.x, shepherd.y)
@@ -199,7 +205,8 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
     const tsy = inviteY - s.y
     const ds = Math.hypot(tsx, tsy)
     const leash = s.kind === 'straggler' ? STRAGGLER_LEASH : SHEEP_LEASH
-    if (ds > leash || regroup) s.following = true
+    if (!minding) s.following = false
+    else if (ds > leash || regroup) s.following = true
     else if (ds < SHEEP_FOLLOW_FROM + 3) s.following = false
 
     const here = grassAt(valley, s.x, s.y)
@@ -243,10 +250,10 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
     } else {
       s.grazing = false
       let pull = 0
-      if (ds > SHEEP_FOLLOW_FROM) pull = Math.min(1, (ds - SHEEP_FOLLOW_FROM) / 8)
+      if (ds > SHEEP_FOLLOW_FROM && minding) pull = Math.min(1, (ds - SHEEP_FOLLOW_FROM) / 8)
       if (s.following) pull = Math.max(pull, 0.75)
-      const speed = SHEEP_WALK * (regroup ? 1.15 : 1) * (s.kind === 'leader' ? 1.1 : 1)
-      const follow = s.kind === 'straggler' ? 0.75 : 1
+      const speed = SHEEP_WALK * (homing ? HOME_HERD_BOOST : regroup ? 1.15 : 1) * (s.kind === 'leader' ? 1.1 : 1)
+      const follow = s.kind === 'straggler' && !homing ? 0.75 : 1
       if (ds > 1e-6) {
         wantX = (tsx / ds) * pull * speed * follow
         wantY = (tsy / ds) * pull * speed * follow
@@ -283,17 +290,18 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
     }
     // Near the pen with the flock going in, the gate draws them.
     const toGate = Math.hypot(gateX - s.x, gateY - s.y)
-    if (s.wentOut && toGate < 14 && (shepherdHome || anyPenned)) {
+    if ((s.wentOut || homing) && toGate < 14 && (shepherdHome || anyPenned)) {
       wantX += ((gateX - s.x) / toGate) * 3
       wantY += ((gateY + 3 - s.y) / toGate) * 3
     }
     wantX += sepX * 6 + fleeX
     wantY += sepY * 6 + fleeY
-    integrate(s, wantX, wantY, threat ? SHEEP_FLEE : SHEEP_WALK * 1.2, dt)
+    integrate(s, wantX, wantY, threat ? SHEEP_FLEE : SHEEP_WALK * (homing ? HOME_HERD_BOOST * 1.1 : 1.2), dt)
     pushOut(valley, s, SHEEP_RADIUS, false)
 
     if (!s.wentOut && Math.hypot(s.x - gateX, s.y - gateY) > 22) s.wentOut = true
-    if (s.wentOut && insidePen(s.x, s.y)) {
+    // With the Home button on, walking in counts even for a sheep that never left the gate area.
+    if ((s.wentOut || state.homing) && insidePen(s.x, s.y)) {
       s.state = 'penned'
       s.following = false
       s.grazing = false

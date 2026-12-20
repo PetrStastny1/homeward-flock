@@ -176,6 +176,17 @@ export class Sound {
     for (const [f, v] of [[1240, 0.05], [3100, 0.02], [1870, 0.025]] as const) this.tone('sine', f, t, 0.9, v)
   }
 
+  /** v6 home call: a shepherd's horn (fujara-like), two long low calls with a soft bell after. */
+  horn(): void {
+    if (!this.ctx) return
+    const t = this.ctx.currentTime
+    for (const [at, f, len] of [[0, 196, 0.7], [0.8, 262, 1.1]] as const) {
+      this.tone('sawtooth', f, t + at, len, 0.045, 1.01)
+      this.tone('triangle', f * 2, t + at, len, 0.05, 1.01)
+    }
+    for (const [f, v] of [[1240, 0.035], [1870, 0.018]] as const) this.tone('sine', f, t + 2, 0.9, v)
+  }
+
   bark(): void {
     if (!this.ctx) return
     const t = this.ctx.currentTime

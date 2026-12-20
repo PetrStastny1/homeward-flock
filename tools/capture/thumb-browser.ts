@@ -5,7 +5,7 @@
 // The clock is stepped (?manual), so it runs the same on a machine without a GPU.
 //
 // Usage: node tools/capture/thumb-browser.ts <baseUrl>
-// Env: START_DAY=1 VIEW=390x844 DPR=1 DAYS=3 STYLE=careful FPS=20 SHOTS="1@8,3@70" (day@seconds) SHOT_RESULTS=1 SHOT_SHOP=1
+// Env: START_DAY=1 VIEW=390x844 DPR=1 DAYS=3 STYLE=careful|human|linger FPS=20 SHOTS="1@8,3@70" (day@seconds) SHOT_RESULTS=1 SHOT_SHOP=1
 //      VIDEO_DAY=1 VIDEO_EVERY=4 (one video frame every N steps) OUT=/tmp/hf-capture
 import { chromium, type CDPSession, type Page } from '@playwright/test'
 import { mkdirSync, rmSync } from 'node:fs'
@@ -74,8 +74,9 @@ async function tapAt(x: number, y: number): Promise<void> {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 })
   }
 }
-async function tapWhistle(): Promise<void> {
-  const b = await whistleBox()
+const homeBox = async () => (await page.getByTestId('home-button').boundingBox())!
+async function tapWhistle(button: 'whistle' | 'home' = 'whistle'): Promise<void> {
+  const b = button === 'home' ? await homeBox() : await whistleBox()
   const x = b.x + b.width / 2
   const y = b.y + b.height / 2
   if (touch) {
@@ -87,10 +88,14 @@ async function tapWhistle(): Promise<void> {
 const snapshot = () =>
   page.evaluate((s) => {
     type P = { x: number; y: number }
-    const h = (window as unknown as { homeward: { state: () => { time: number; started: boolean; result: Snapshot['result']; shepherd: P; wolves: (P & { state: string; timer: number })[] }; mode: () => string; thumb: (s: string) => { whistle: boolean; goto: P | null; chase: number | null }; toScreen: (x: number, y: number, lift?: number) => P & { behind: boolean } } }).homeward
+    const h = (window as unknown as { homeward: { state: () => { time: number; started: boolean; result: Snapshot['result']; shepherd: P; wolves: (P & { state: string; timer: number })[] }; mode: () => string; thumb: (s: string) => { whistle: boolean; goto: P | null; chase: number | null; home: boolean }; toScreen: (x: number, y: number, lift?: number) => P & { behind: boolean } } }).homeward
     const state = h.state()
     const mode = h.mode()
-    const choice = mode === 'day' ? h.thumb(s) : { whistle: false, goto: null, chase: null }
+    const choice = mode === 'day' ? h.thumb(s) : { whistle: false, goto: null, chase: null, home: false }
+    // v6: the Home button is pressed only once the screen shows the home call (glowing button or the red
+    // countdown): the human-like bot plays on visual cues, with the sound off.
+    const called = !!document.querySelector('[data-testid="home-button"][data-calling], [data-testid="home-timer"][data-mode="call"], [data-testid="home-timer"][data-mode="now"]')
+    if (choice.home && called) return { mode, time: state.time, started: state.started, result: state.result, whistle: false, home: true, thumb: null, from: null, herding: 0, marker: false }
     const sh = state.shepherd
     let thumb: (P & { behind: boolean }) | null = null
     if (choice.chase !== null) {
@@ -101,7 +106,7 @@ const snapshot = () =>
       if (marker) {
         const r = marker.getBoundingClientRect()
         thumb = { x: r.x + r.width / 2, y: r.y + r.height / 2, behind: false }
-        return { mode, time: state.time, started: state.started, result: state.result, whistle: false, thumb, from: null, herding: 0, marker: true }
+        return { mode, time: state.time, started: state.started, result: state.result, whistle: false, home: false, thumb, from: null, herding: 0, marker: true }
       }
     } else if (choice.goto) {
       // A tap on the shepherd himself (to stop him) aims at his body, not his feet.
@@ -115,7 +120,7 @@ const snapshot = () =>
         else thumb = { ...thumb, x: thumb.x + (thumb.x - h.toScreen(sh.x, sh.y).x) * 4, y: thumb.y + (thumb.y - h.toScreen(sh.x, sh.y).y) * 4 }
       }
     }
-    return { mode, time: state.time, started: state.started, result: state.result, whistle: choice.whistle, thumb, from: h.toScreen(sh.x, sh.y, 1), marker: false, herding: Math.max(0, ...state.wolves.filter((w) => w.state === 'herding').map((w) => w.timer)) }
+    return { mode, time: state.time, started: state.started, result: state.result, whistle: choice.whistle, home: false, thumb, from: h.toScreen(sh.x, sh.y, 1), marker: false, herding: Math.max(0, ...state.wolves.filter((w) => w.state === 'herding').map((w) => w.timer)) }
   }, style)
 
 const results: Snapshot['result'][] = []
@@ -137,7 +142,8 @@ for (let d = 1; d <= days; d++) {
     if (videoDay === d && n % videoEvery === 0) await page.screenshot({ path: `${out}/frames/${String(videoFrame++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 88, timeout: 180_000 })
     // The bot paces itself (it looks again twice a second), so every choice it makes is acted on.
     {
-      if (snap.whistle) await tapWhistle()
+      if (snap.home) await tapWhistle('home')
+      else if (snap.whistle) await tapWhistle()
       else if (snap.marker && snap.thumb) await tapAt(snap.thumb.x, snap.thumb.y)
       else if (snap.thumb && snap.from) {
         const b = await whistleBox()
@@ -156,6 +162,8 @@ for (let d = 1; d <= days; d++) {
           y = snap.from.y + dy * t
         }
         if (x > b.x - 6 && y > b.y - 6) x = b.x - 10
+        const hb = await page.getByTestId('home-button').boundingBox()
+        if (hb && x < hb.x + hb.width + 6 && y > hb.y - 6) x = hb.x + hb.width + 10
         if (process.env.DEBUG) console.log(`t=${snap.time.toFixed(1)} tap ${x.toFixed(0)},${y.toFixed(0)} from ${snap.from.x.toFixed(0)},${snap.from.y.toFixed(0)} want ${snap.thumb.x.toFixed(0)},${snap.thumb.y.toFixed(0)}`)
         await tapAt(x, y)
       }

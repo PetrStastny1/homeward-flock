@@ -204,6 +204,20 @@ export class Minimap {
       g.closePath()
       g.stroke()
     }
+    // v6 home call: the pen pulses gold (and the shepherd's way there is drawn) until the flock is in.
+    if (state.home.called && state.flock.out > 0) {
+      const k = reduceMotion ? 0.5 : (now * 1.1) % 1
+      const px = ((PEN.x0 + PEN.x1) / 2) * sx
+      const py = ((PEN.y0 + PEN.y1) / 2) * sy
+      const pw = (PEN.x1 - PEN.x0) * sx
+      const ph = (PEN.y1 - PEN.y0) * sy
+      g.fillStyle = `rgba(255, 210, 60, ${(0.55 - k * 0.35).toFixed(2)})`
+      g.fillRect(px - pw / 2, py - ph / 2, pw, ph)
+      g.strokeStyle = `rgba(255, 210, 60, ${(1 - k).toFixed(2)})`
+      g.lineWidth = unit * 1.6
+      const grow = unit * (2 + k * 10)
+      g.strokeRect(px - pw / 2 - grow, py - ph / 2 - grow, pw + grow * 2, ph + grow * 2)
+    }
     for (const s of state.sheep) {
       if (s.state === 'gone') continue
       // Fleece shows too: a full sheep is a bigger, whiter dot.

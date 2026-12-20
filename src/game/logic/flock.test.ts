@@ -5,6 +5,7 @@ import { CORE, DOG_SCARE, HERD_SECONDS, NIGHT_GRACE, WOLF_WARNING } from './conf
 import { advance, createDay, homeward, NO_INPUT, step, type DayEvent, type DayInput, type DayState } from './day.ts'
 import { flockCentre } from './flock.ts'
 import { grassAt } from './valley.ts'
+import { updateHomeTrip } from './home.ts'
 
 function run(state: DayState, seconds: number, input: (s: DayState) => DayInput = () => NO_INPUT): DayEvent[] {
   const events: DayEvent[] = []
@@ -208,9 +209,11 @@ test('the lantern says when it is time to head home', () => {
   const state = createDay({ day: 1, seed: 19 })
   state.started = true
   state.flock = { x: 60 + CORE.x, y: 30 + CORE.y, spread: 4, out: 20 }
+  state.home.checkedAt = -1
+  updateHomeTrip(state, [])
   state.time = 10
   assert.equal(homeward(state), 'ok')
-  state.time = state.length - 40
+  state.time = state.home.departAt - 2
   assert.equal(homeward(state), 'go')
   state.time = state.length + 5
   assert.equal(homeward(state), 'late')

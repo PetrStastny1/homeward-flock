@@ -34,8 +34,31 @@ export const WOODS = { x0: CORE.x + FOREST_MARGIN - 1, x1: CORE.x + 120 - FOREST
 export const DAY_SECONDS = 100
 /** From here the light turns gold and the lantern at the pen lights up. */
 export const GOLDEN_AT = 0.45
-/** From here wolves show at the forest edge. */
+/** From here the light turns to dusk (the sun arc's last band). */
 export const DUSK_AT = 0.6
+
+/**
+ * v6 wolf pacing (Petr chased wolves off and then could not get home). Wolves come in the middle of the day:
+ * wolf i shows at WOLF_FROM + i × WOLF_SPACING of the day. None starts after the home call (a few seconds before
+ * the latest safe departure), so the walk home is the player's own to plan.
+ */
+export const WOLF_FROM = 0.2
+export const WOLF_SPACING = 0.14
+/** A wolf given the crook keeps away this long before it tries again. */
+export const WOLF_BONK_REST = 30
+
+/**
+ * v6 home. The flock's pace with the Home button (path metres per second, measured with `npm run sim`), slack
+ * for gathering and the gate, how often the walk is re-planned, and how long before the safe departure the
+ * home call sounds and shows.
+ */
+export const HOME_PACE = 5.2
+export const HOME_SLACK = 4
+export const HOME_REPLAN = 0.5
+export const HOME_CALL_LEAD = 6
+/** The shepherd's walk with the Home button, and how much faster and tighter the flock follows him then. */
+export const HOME_WALK = 5.4
+export const HOME_HERD_BOOST = 1.25
 
 export const SHEPHERD_SPEED = 6
 export const SHEPHERD_ACCEL = 18
@@ -50,7 +73,7 @@ export const SHEPHERD_SPRINT = 1.6
  */
 export const PURSUIT_MAX_LEAD = 2
 export const PURSUIT_REPLAN = 0.25
-export const PURSUIT_TIMEOUT = 12
+export const PURSUIT_TIMEOUT = 8
 /** Closer than this he stops leading and runs straight at the wolf. */
 export const PURSUIT_CLOSE = 4
 /** Assist (a setting, on by default): a wolf grabbing a sheep this close to the shepherd makes him go after it. */
@@ -106,7 +129,7 @@ export const WOLF_LUNGE_SPEED = 10
 export const WOLF_FLEE_SPEED = 9
 /** A wolf this close to a sheep makes it bolt into the forest. */
 export const WOLF_CATCH = 2.2
-export const WOLF_REST = 4
+export const WOLF_REST = 10
 /** A caught sheep is herded off at this pace, slower than the shepherd, so it can still be saved. */
 export const HERD_SPEED = 6
 /** How long a herded sheep can still be saved before it is gone into the wood for the night. */
@@ -115,8 +138,15 @@ export const HERD_SECONDS = 5
 export const RESCUE_REACH = 6
 /** At nightfall, sheep this close to the gate find their own way in (the bell ewe's bell, the lantern). */
 export const NIGHT_HOME_RADIUS = 30
-/** Seconds of moonlight after sunset to finish the walk home. */
-export const NIGHT_GRACE = 15
+/**
+ * v6: in the dark after sunset, every this many seconds the sheep out farthest from the gate (at least
+ * NIGHT_STRAY_FROM from it) loses the flock and slips off into the wood till morning. A flock that set off on
+ * the home call is in by sunset; one that lingered loses a few, not all.
+ */
+export const NIGHT_STRAY_EVERY = 2.5
+export const NIGHT_STRAY_FROM = 15
+/** Seconds of moonlight after sunset to finish the walk home (v6: 20, was 15). */
+export const NIGHT_GRACE = 20
 /** Wool a sheep can carry; grass richer than 1 (the alpine meadow) lets it grow an extra-thick fleece. */
 export const WOOL_CAP = 1
 export const WOOL_CAP_PRIZE = 1.6
