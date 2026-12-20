@@ -1,8 +1,10 @@
-import { DUSK_AT, GOLDEN_AT, HOME_CALL_LEAD, NIGHT_GRACE, SHEARS_BONUS, WHISTLE_COOLDOWN, WOOL_CAP, WOOL_PRICE } from '../game/logic/config.ts'
+import { DUSK_AT, GOLDEN_AT, HOME_CALL_LEAD, NIGHT_GRACE, RAM_FLEECE, WHISTLE_COOLDOWN, WOOL_CAP, WOOL_PRICE } from '../game/logic/config.ts'
+import { goalProgress } from '../game/logic/goals.ts'
+import { GOAL_ICON } from './levels-ui.ts'
 import { dayFraction, homeward, type DayState } from '../game/logic/day.ts'
 import type { Pasture } from '../game/render3d/pasture.ts'
 import { t } from '../i18n/i18n.ts'
-import { icon } from './icons.ts'
+import { icon, type IconName } from './icons.ts'
 import { Minimap } from './minimap.ts'
 import { wolfEta } from '../game/logic/wolves.ts'
 
@@ -36,9 +38,23 @@ export class Hud {
   readonly minimap = new Minimap()
   /** A tap on a wolf's edge marker: the shepherd sprints at that wolf. */
   onWolfTap: ((wolf: number) => void) | null = null
-  /** Coins in the purse before today, and whether the shears add to each fleece. */
+  /** Coins in the purse before today, and what a fleece sells for at the salaš's shearing shed. */
   wallet = 0
-  shears = false
+  woolPrice = WOOL_PRICE
+  /** v1: the goal tracker, the neighbour's bill, lost-lamb markers, the fog veil, event banners. */
+  private readonly goalChip: HTMLElement
+  private readonly goalIcon: HTMLElement
+  private readonly goalValue: HTMLElement
+  private readonly goalTick: HTMLElement
+  private readonly cabbageChip: HTMLElement
+  private readonly cabbageValue: HTMLElement
+  private readonly lambMarkers: HTMLElement[] = []
+  private readonly fogVeil: HTMLElement
+  private readonly eventBanner: HTMLElement
+  private readonly eventText: HTMLElement
+  private shownGoal = ''
+  private shownCabbage = -1
+  private goalType = ''
   private readonly sunDot: SVGCircleElement
   /** The latest safe departure on the sun arc (a little house), moving live with the flock. */
   private readonly departTick: SVGGElement
@@ -123,7 +139,27 @@ export class Hud {
     woolText.className = 'wool-text'
     woolText.append(this.woolCount, this.woolBar)
     woolChip.append(icon('wool'), woolText)
-    chips.append(coinChip, this.sheepChip, woolChip)
+    // v1 goal tracker: the goal's icon and how far along it is (a tick once it is sure).
+    this.goalChip = document.createElement('div')
+    this.goalChip.className = 'chip goal-chip'
+    this.goalChip.dataset.testid = 'goal-chip'
+    this.label(this.goalChip, 'goal')
+    this.goalIcon = document.createElement('span')
+    this.goalValue = document.createElement('span')
+    this.goalValue.className = 'goal-val'
+    this.goalValue.dataset.testid = 'goal-value'
+    this.goalTick = icon('check', 'icon small')
+    this.goalTick.hidden = true
+    this.goalChip.append(this.goalIcon, this.goalValue, this.goalTick)
+    this.goalChip.hidden = true
+    this.cabbageChip = document.createElement('div')
+    this.cabbageChip.className = 'chip cabbage-chip'
+    this.label(this.cabbageChip, 'neighbourBill')
+    this.cabbageValue = document.createElement('span')
+    this.cabbageValue.dataset.testid = 'cabbage-bill'
+    this.cabbageChip.append(icon('cabbage'), this.cabbageValue)
+    this.cabbageChip.hidden = true
+    chips.append(this.goalChip, coinChip, this.sheepChip, woolChip, this.cabbageChip)
 
     const svgNs = 'http://www.w3.org/2000/svg'
     const sun = document.createElementNS(svgNs, 'svg')
@@ -220,6 +256,15 @@ export class Hud {
     this.warm.className = 'warm-glow'
     this.warm.hidden = true
 
+    this.fogVeil = document.createElement('div')
+    this.fogVeil.className = 'fog-veil'
+    this.fogVeil.dataset.testid = 'fog'
+    this.eventBanner = document.createElement('div')
+    this.eventBanner.className = 'event-banner'
+    this.eventBanner.setAttribute('role', 'status')
+    this.eventBanner.dataset.testid = 'event-banner'
+    this.eventText = document.createElement('span')
+    this.eventBanner.hidden = true
     this.markers = document.createElement('div')
     this.markers.style.position = 'absolute'
     this.markers.style.inset = '0'
@@ -230,7 +275,7 @@ export class Hud {
     this.hintText = document.createTextNode(keyboard ? t('hintKeys') : t('hintTap'))
     this.hint.dataset.testid = 'hint'
     this.hint.append(icon('hand'), this.hintText)
-    root.append(this.warm, this.markers, top, this.whistle, this.homeButton, this.banner, this.hint)
+    root.append(this.fogVeil, this.warm, this.markers, top, this.whistle, this.homeButton, this.banner, this.eventBanner, this.hint)
     if (keyboard) {
       this.keysHint = document.createElement('div')
       this.keysHint.className = 'keys-hint'
@@ -259,6 +304,26 @@ export class Hud {
   }
 
   private bannerTimer: ReturnType<typeof setTimeout> | undefined
+  private eventTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** v1: a short banner for an event (fog rolling in, a lamb found, a herb picked): readable without sound. */
+  event(iconName: IconName, text: string): void {
+    this.eventBanner.replaceChildren(icon(iconName), this.eventText)
+    this.eventText.textContent = text
+    this.eventBanner.hidden = false
+    this.eventBanner.classList.remove('show')
+    void this.eventBanner.offsetWidth
+    this.eventBanner.classList.add('show')
+    clearTimeout(this.eventTimer)
+    this.eventTimer = setTimeout(() => (this.eventBanner.hidden = true), 3200)
+  }
+
+  /** v1: the neighbour charged again (a sheep in his cabbage). */
+  cabbageBite(): void {
+    this.cabbageChip.classList.remove('bite')
+    void this.cabbageChip.offsetWidth
+    this.cabbageChip.classList.add('bite')
+  }
 
   /** After a language change in the settings. */
   relabel(): void {
@@ -272,7 +337,7 @@ export class Hud {
     this.minimap.root.setAttribute('aria-label', t('map'))
   }
 
-  private marker(kind: 'wolf' | 'home', iconName: 'wolfHead' | 'pen'): HTMLElement {
+  private marker(kind: 'wolf' | 'home' | 'lamb', iconName: 'wolfHead' | 'pen' | 'lamb'): HTMLElement {
     const m = document.createElement('div')
     m.className = `marker ${kind}`
     const pointer = document.createElement('div')
@@ -345,7 +410,8 @@ export class Hud {
       this.woolBar.setAttribute('aria-valuenow', `${fill}`)
       this.woolBar.classList.toggle('full', fill >= 100)
     }
-    const coins = this.wallet + Math.round(wool * WOOL_PRICE * (this.shears ? SHEARS_BONUS : 1))
+    this.updateGoal(state)
+    const coins = this.wallet + Math.round(wool * this.woolPrice) - (state.level?.cabbage ? Math.round(state.cabbage * 1.5) : 0)
     if (coins !== this.shownCoins) {
       if (coins > this.shownCoins && this.shownCoins >= 0) {
         this.coinCount.parentElement!.classList.remove('tick')
@@ -389,6 +455,28 @@ export class Hud {
       m.classList.toggle('tiny', tiny)
       this.place(m, tiny ? head : pasture.toScreen(wolf.x, wolf.y, width, height, 1), width, height, true)
     })
+    // v1: lost lambs blink at the screen edge (and get a dashed ring when on screen).
+    state.lambs.forEach((lamb, i) => {
+      while (this.lambMarkers.length <= i) {
+        const m = this.marker('lamb', 'lamb')
+        m.dataset.testid = 'lamb-marker'
+        this.lambMarkers.push(m)
+      }
+      const m = this.lambMarkers[i]
+      if (lamb.state !== 'lost' || !state.started) {
+        m.hidden = true
+        return
+      }
+      this.place(m, pasture.toScreen(lamb.x, lamb.y, width, height, 0.8), width, height, true)
+    })
+    // v1 fog: the valley greys out round the shepherd.
+    if (state.fog > 0) {
+      const at = pasture.toScreen(state.shepherd.x, state.shepherd.y, width, height, 1)
+      this.fogVeil.style.setProperty('--fx', `${((at.x / width) * 100).toFixed(1)}%`)
+      this.fogVeil.style.setProperty('--fy', `${((at.y / height) * 100).toFixed(1)}%`)
+      this.fogVeil.style.setProperty('--fog', state.fog.toFixed(2))
+    }
+    this.fogVeil.classList.toggle('on', state.fog > 0)
     const late = homeward(state)
     const calling = state.home.called && state.flock.out > 0
     this.homeMarker.classList.toggle('call', calling && late !== 'late')
@@ -397,6 +485,32 @@ export class Hud {
       this.place(this.homeMarker, pasture.toScreen(gateX, state.valley.gate.y, width, height, 3), width, height, false)
       this.homeMarker.classList.toggle('late', late === 'late')
     } else this.homeMarker.hidden = true
+  }
+
+  /** v1: the goal tracker and the neighbour's bill. */
+  private updateGoal(state: DayState): void {
+    const level = state.level
+    this.goalChip.hidden = !level
+    this.cabbageChip.hidden = !level?.cabbage
+    if (!level) return
+    if (this.goalType !== level.goal.type) {
+      this.goalType = level.goal.type
+      this.goalIcon.replaceChildren(icon(GOAL_ICON[level.goal.type]))
+    }
+    const g = goalProgress(state)
+    const text = level.goal.type === 'ram' ? `${Math.round((g.value / RAM_FLEECE) * 100)} %` : level.goal.type === 'wool' ? `${g.value.toFixed(1)} / ${g.target}` : `${Math.floor(g.value)} / ${g.target}`
+    const reached = g.done || (level.goal.type !== 'home' && level.goal.type !== 'fog' && g.value >= g.target - 1e-6)
+    if (text + reached !== this.shownGoal) {
+      this.shownGoal = text + reached
+      this.goalValue.textContent = text
+      this.goalTick.hidden = !reached
+      this.goalChip.classList.toggle('done', reached)
+    }
+    const bill = Math.round(state.cabbage * 1.5)
+    if (bill !== this.shownCabbage) {
+      this.shownCabbage = bill
+      this.cabbageValue.textContent = bill ? `−${bill}` : '0'
+    }
   }
 
   /** v6: the timer (until night, until the safe departure), the house on the sun arc, the Home button's state. */

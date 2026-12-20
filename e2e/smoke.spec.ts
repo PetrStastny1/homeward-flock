@@ -2,6 +2,12 @@ import { expect, test, type Page } from '@playwright/test'
 
 type Hooks = { homeward: { state: () => { time: number; length: number; started: boolean; day: number; sheep: { y: number }[]; whistle: { cooldown: number } }; mode: () => string } }
 
+/** v1: Play opens day 1's card (goal, event, stars); its button starts the day. */
+async function play(page: Page): Promise<void> {
+  await play(page)
+  await page.getByTestId('start-level').click()
+}
+
 function watchErrors(page: Page): string[] {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -13,9 +19,10 @@ test('a day starts on the first move, the whistle and pause work', async ({ page
   const errors = watchErrors(page)
   await page.addInitScript(() => localStorage.clear())
   await page.goto('/?lang=en')
-  await page.getByTestId('play').click()
+  await play(page)
   // HUD: sheep out / home, wool today with the fleece bar, coins.
-  await expect(page.getByTestId('sheep-count')).toHaveText('20')
+  await expect(page.getByTestId('sheep-count')).toHaveText('12')
+  await expect(page.getByTestId('goal-chip')).toBeVisible()
   await expect(page.getByTestId('home-count-live')).toHaveText('0')
   await expect(page.getByTestId('wool-value')).toHaveText('0.0')
   await expect(page.getByTestId('wool-bar')).toHaveAttribute('aria-valuenow', '0')
@@ -54,7 +61,7 @@ test('the menu: settings apply and persist, quit saves the day, Continue resumes
   // A fresh game: no Continue, a Play and Settings.
   await expect(page.getByTestId('continue')).toHaveCount(0)
   await expect(page.getByTestId('settings')).toBeVisible()
-  await page.getByTestId('play').click()
+  await play(page)
   await page.keyboard.down('ArrowUp')
   await page.waitForTimeout(1500)
   await page.keyboard.up('ArrowUp')
@@ -96,12 +103,14 @@ test('the menu: settings apply and persist, quit saves the day, Continue resumes
   await page.getByTestId('new-game').click()
   await expect(page.getByTestId('confirm')).toBeVisible()
   await page.getByTestId('confirm-yes').click()
+  await expect(page.getByTestId('day-card')).toBeVisible()
+  await page.getByTestId('start-level').click()
   expect(await page.evaluate(() => (window as unknown as MenuHooks).homeward.state().time)).toBe(0)
   expect(await page.evaluate(() => (window as unknown as MenuHooks).homeward.saved().dayInProgress)).toBeNull()
   expect(errors).toEqual([])
 })
 
-test('nightfall ends the day: flock counted, wool sold, salaš, then day 2 with lambs', async ({ page }) => {
+test('nightfall ends a lost level: flock counted, wool sold, the salaš still locked, the map keeps day 2 shut', async ({ page }) => {
   const errors = watchErrors(page)
   await page.addInitScript(() => {
     if (sessionStorage.getItem('cleared')) return
@@ -109,11 +118,11 @@ test('nightfall ends the day: flock counted, wool sold, salaš, then day 2 with 
     sessionStorage.setItem('cleared', '1')
   })
   await page.goto('/?lang=cs')
-  await page.getByTestId('play').click()
+  await play(page)
   await page.keyboard.down('ArrowUp')
   await page.waitForTimeout(300)
   await page.keyboard.up('ArrowUp')
-  // Jump to the end of the moonlit grace with the whole flock far up the valley: they run off, nothing is sold.
+  // Jump to the end of the moonlit grace with the whole flock far up the valley: they run off, the goal is missed.
   await page.evaluate(() => {
     const s = (window as unknown as Hooks).homeward.state()
     for (const sheep of s.sheep) sheep.y = 40
@@ -121,15 +130,13 @@ test('nightfall ends the day: flock counted, wool sold, salaš, then day 2 with 
   })
   await expect(page.getByTestId('results')).toBeVisible()
   await expect(page.getByTestId('home-count')).toHaveText('0')
-  await expect(page.getByText('Ráno se vrátí, ale bez vlny.', { exact: false })).toBeVisible()
+  await expect(page.getByTestId('results')).toContainText('Cíl nesplněn')
+  await expect(page.getByTestId('next-day')).toHaveCount(0)
   await page.getByTestId('shop').click()
-  await expect(page.getByTestId('buy-shears')).toBeDisabled()
+  await expect(page.getByTestId('building-shed')).toContainText('Vyhraj den 1')
   await page.getByTestId('back').click()
-  await expect(page.getByText('Den 2')).toBeVisible()
-  expect(await page.evaluate(() => (window as unknown as Hooks).homeward.state().sheep.length)).toBe(26)
-  // Progress survives a reload.
-  await page.reload()
-  await expect(page.getByTestId('continue')).toHaveText(/den 2/)
+  await expect(page.getByTestId('peg-2')).toBeDisabled()
+  await expect(page.getByTestId('peg-1')).toBeEnabled()
   expect(errors).toEqual([])
 })
 
@@ -145,7 +152,7 @@ test('tap the shepherd to select him, tap the ground and he walks there; tap a w
   const errors = watchErrors(page)
   await page.addInitScript(() => localStorage.clear())
   await page.goto('/?lang=en&test')
-  await page.getByTestId('play').click()
+  await play(page)
   await expect(page.getByTestId('hint')).toContainText(/shepherd/i)
   await page.waitForTimeout(2600)
   // Select: a tap on the shepherd's body.
@@ -206,7 +213,7 @@ test('a wolf warns 6–8 s ahead: edge arrow with a countdown, a red blip on the
   await page.addInitScript(() => localStorage.clear())
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/?lang=en&test')
-  await page.getByTestId('play').click()
+  await play(page)
   await page.keyboard.down('ArrowUp')
   await page.waitForTimeout(400)
   await page.keyboard.up('ArrowUp')
@@ -257,7 +264,7 @@ test('pursuit: tap a wolf driving a sheep off, the shepherd runs it down, gives 
   await page.addInitScript(() => localStorage.clear())
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/?lang=en&test')
-  await page.getByTestId('play').click()
+  await play(page)
   await page.keyboard.down('ArrowUp')
   await page.waitForTimeout(600)
   await page.keyboard.up('ArrowUp')
@@ -363,7 +370,7 @@ test('time to go home: the timer counts to night and to the safe departure, the 
   await page.addInitScript(() => localStorage.clear())
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/?lang=en&test')
-  await page.getByTestId('play').click()
+  await play(page)
   // The timer: time until night as m:ss, and the countdown to the latest safe departure under it.
   await expect(page.getByTestId('night-timer')).toHaveText(/^1:[0-4]\d$/)
   await expect(page.getByTestId('home-timer')).toContainText('Home in')

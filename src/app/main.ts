@@ -1,18 +1,22 @@
 import '../styles/main.css'
 import { createThumbBot, thumbInput, type ThumbBot } from '../game/logic/bot.ts'
-import { STEP, recipeForDay, type UpgradeId } from '../game/logic/config.ts'
+import { createLevelBot, levelBotInput, type LevelBot, type LevelBotStyle } from '../game/logic/levelbot.ts'
+import { STEP } from '../game/logic/config.ts'
 import { NO_INPUT, advance, createDay, dayFraction, type DayEvent, type DayInput, type DayState } from '../game/logic/day.ts'
-import { buyUpgrade, completeDay, lambsAfter, NEW_PROGRESS } from '../game/logic/economy.ts'
+import { buyBuilding, buyCosmetic, completeLevel, nextLevel, offers, takeGifts, type Offer } from '../game/logic/progress.ts'
+import { SHED_PRICE, perksFor, type CosmeticId } from '../game/logic/salas.ts'
+import { LEVELS, levelById } from '../content/levels.ts'
 import { Sound } from '../game/feedback/audio.ts'
-import { loadSave, writeSave, type CameraZoom, type Saved } from '../game/storage/save.ts'
+import { freshSave, loadSave, writeSave, type CameraZoom, type Saved } from '../game/storage/save.ts'
 import { restoreDay, snapshotDay } from '../game/logic/snapshot.ts'
 import type { Pasture } from '../game/render3d/pasture.ts'
 import { SHEPHERD_SCALE, WOLF_SCALE } from '../game/render3d/scale.ts'
 import { Hud } from '../ui/hud.ts'
-import { confirmScreen, dayIntro, noWebglScreen, pauseScreen, resultScreen, settingsScreen, shopScreen, titleScreen } from '../ui/screens.ts'
+import { confirmScreen, noWebglScreen, pauseScreen, settingsScreen, titleScreen } from '../ui/screens.ts'
+import { dayCard, levelResults, mapScreen, salasScreen } from '../ui/levels-ui.ts'
 import { currentLocale, detectLocale, setLocale, t } from '../i18n/i18n.ts'
 
-type Mode = 'title' | 'day' | 'paused' | 'ending' | 'results' | 'shop' | 'settings'
+type Mode = 'title' | 'map' | 'card' | 'day' | 'paused' | 'ending' | 'results' | 'shop' | 'settings'
 
 const params = new URLSearchParams(location.search)
 /** Frame-by-frame capture (store video, stepped-clock checks): the page draws only when told to. */
@@ -303,9 +307,8 @@ function persist(): void {
   writeSave(saved)
 }
 
-function seedFor(dayNumber: number): number {
-  return dayNumber * 1013 + 7
-}
+/** The level being played (or last played). */
+let playing = 1
 
 /** Title backdrop: the flock already out on a flower meadow in the golden hour, the hook in one picture. */
 function createAttract(): DayState {
@@ -338,20 +341,24 @@ function goTitle(): void {
   hud = null
   day = createAttract()
   attractBot = createThumbBot(3)
-  const canContinue = saved.progress.day > 1 || saved.dayInProgress !== null
+  const p = saved.progress
+  const canContinue = p.stars.some((x) => x > 0) || saved.dayInProgress !== null
+  const at = saved.dayInProgress?.state.level?.id ?? nextLevel(p, LEVELS.length)
   show(
-    titleScreen(canContinue ? saved.progress.day : null, {
+    titleScreen(canContinue ? at : null, {
       continue: canContinue ? continueGame : null,
       newGame: () => {
+        // A first game goes straight to day 1's card: the pasture first, the map later.
         if (!canContinue) {
-          startDay()
+          openCard(1)
           return
         }
         show(
           confirmScreen(t('startOver'), t('startOverText'), t('yesStartOver'), () => {
-            saved = { ...saved, progress: NEW_PROGRESS, dayInProgress: null }
+            saved = { ...freshSave(), locale: saved.locale, settings: saved.settings }
             persist()
-            startDay()
+            applyLooks()
+            openCard(1)
           }, goTitle),
         )
       },
@@ -360,12 +367,30 @@ function goTitle(): void {
   )
 }
 
-/** Continue: the saved day where it was left, or the next day from morning. */
+/** Continue: the saved level where it was left, or the map. */
 function continueGame(): void {
   const snap = saved.dayInProgress
   const restored = snap ? restoreDay(snap) : null
-  if (restored && restored.day === saved.progress.day) startDay(restored)
-  else startDay()
+  if (restored?.level) startLevel(restored.level.id, restored)
+  else openMap()
+}
+
+/** The chapter map: the trail of day pegs over the valley. */
+function openMap(): void {
+  mode = 'map'
+  hudRoot.hidden = true
+  hud = null
+  if (day.level || !day.started) day = createAttract()
+  show(mapScreen(LEVELS, saved.progress, { open: openCard, salas: () => openSalas(openMap), back: goTitle }))
+}
+
+/** The day card: the goal, the event, the wolves, the star rules, the gift. */
+function openCard(id: number): void {
+  sound.unlock()
+  mode = 'card'
+  hudRoot.hidden = true
+  const level = levelById(id)
+  show(dayCard(level, saved.progress, () => startLevel(id), openMap))
 }
 
 /** Settings from the title or the pause menu; `back` returns there. */
@@ -423,12 +448,14 @@ function openSettings(back: () => void): void {
   )
 }
 
-/** Starts the day the progress is on, from morning, or resumes a restored one. */
-function startDay(resumed?: DayState): void {
+/** Starts a level from morning, or resumes a restored one. */
+function startLevel(id: number, resumed?: DayState): void {
   sound.unlock()
   sound.tap()
   const progress = saved.progress
-  day = resumed ?? createDay({ day: progress.day, seed: seedFor(progress.day), upgrades: progress.upgrades, sheep: forcedSheep, assist: saved.settings.autoDefend })
+  const level = levelById(id)
+  playing = id
+  day = resumed ?? createDay({ day: id, seed: level.seed, level, perks: perksFor(progress.buildings), own: Math.min(progress.flock, level.sheep), sheep: forcedSheep, assist: saved.settings.autoDefend })
   day.assist = saved.settings.autoDefend
   if (!resumed && saved.dayInProgress) {
     saved = { ...saved, dayInProgress: null }
@@ -461,7 +488,7 @@ function startDay(resumed?: DayState): void {
     if (e.detail === 0) pendingHome = true
   })
   hud.wallet = progress.coins
-  hud.shears = progress.upgrades.includes('shears')
+  hud.woolPrice = SHED_PRICE[Math.min(3, progress.buildings.shed)]
   // The big map: a tap there sends the shepherd to that spot.
   hud.minimap.onPick = (x, y) => {
     if (mode !== 'day') return
@@ -483,16 +510,7 @@ function startDay(resumed?: DayState): void {
     sound.select()
   }
   hudRoot.hidden = false
-  if (resumed) {
-    show(null)
-    return
-  }
-  const recipe = recipeForDay(progress.day)
-  show(dayIntro(progress.day, day.sheep.length, progress.day > 1 ? lambsAfter(progress.day - 1) : 0, recipe.wolves))
-  const intro = screen.firstElementChild
-  setTimeout(() => {
-    if (screen.firstElementChild === intro) show(null)
-  }, 2400)
+  show(null)
 }
 
 /** Keeps the day in the save, so closing the tab or quitting loses nothing. */
@@ -518,7 +536,7 @@ function pause(): void {
   steering = null
   saveDay()
   show(
-    pauseScreen(saved.progress.day, {
+    pauseScreen(playing, {
       resume,
       settings: () =>
         openSettings(() => {
@@ -528,7 +546,7 @@ function pause(): void {
       restart: () => {
         saved = { ...saved, dayInProgress: null }
         persist()
-        startDay()
+        startLevel(playing)
       },
       quit: () => {
         saveDay()
@@ -540,38 +558,57 @@ function pause(): void {
 
 function showResults(): void {
   const result = day.result!
-  const shears = saved.progress.upgrades.includes('shears')
-  const playedDay = saved.progress.day
-  const done = completeDay(saved.progress, result)
+  const level = levelById(playing)
+  const done = completeLevel(saved.progress, LEVELS, level, result)
   saved = { ...saved, progress: done.progress, dayInProgress: null }
   persist()
   mode = 'results'
   hudRoot.hidden = true
+  const buyable = offers(saved.progress, LEVELS).some((o) => o.state === 'buy')
+  const next = result.goalMet && level.id < LEVELS.length ? () => openCard(level.id + 1) : null
   show(
-    resultScreen(result, done.earned, saved.progress, playedDay, shears, { next: () => startDay(), shop: openShop }, (i) => {
+    levelResults(level, result, done.payout, saved.progress, buyable, { again: () => openCard(level.id), next, salas: () => openSalas(next ?? openMap), map: openMap }, (i) => {
       if (i % 2 === 0) sound.bleat(1 + (i % 5) * 0.06)
       sound.coin(i % 8)
     }),
   )
 }
 
-function openShop(): void {
+/** The salaš: the camera turns to the pen, the buildings stand there and grow as they are bought. */
+function openSalas(back: () => void): void {
   mode = 'shop'
+  hudRoot.hidden = true
+  saved = { ...saved, progress: takeGifts(saved.progress, LEVELS) }
+  applyLooks()
   show(
-    shopScreen(
-      saved.progress,
-      (id: UpgradeId) => {
-        const next = buyUpgrade(saved.progress, id)
+    salasScreen(LEVELS, saved.progress, {
+      buy: (o: Offer) => {
+        const next = o.kind === 'building' ? buyBuilding(saved.progress, LEVELS, o.id) : buyCosmetic(saved.progress, LEVELS, o.id)
         if (!next) return
         saved = { ...saved, progress: next }
         persist()
         sound.coin()
-        openShop()
+        pasture?.celebrate(o.kind === 'building' ? o.id : null)
+        openSalas(back)
       },
-      // Back from the salaš: straight into the next day.
-      () => startDay(),
-    ),
+      wear: (id: CosmeticId) => {
+        const p = saved.progress
+        if (id.startsWith('hat')) saved = { ...saved, progress: { ...p, hat: p.hat === id ? null : id } }
+        else if (id.startsWith('cloak')) saved = { ...saved, progress: { ...p, cloak: p.cloak === id ? null : id } }
+        persist()
+        sound.tap()
+        openSalas(back)
+      },
+      back,
+    }),
   )
+}
+
+/** The salaš buildings and the shepherd's hat and vest in the 3D valley. */
+function applyLooks(): void {
+  const p = saved.progress
+  pasture?.setSalas(p.buildings)
+  pasture?.setLooks(p.hat, p.cloak, p.cosmetics.includes('bellGold'))
 }
 
 // ---------- Feedback ----------
@@ -635,6 +672,34 @@ function react(events: DayEvent[]): void {
       case 'penned':
         sound.gate()
         break
+      case 'lambFound':
+        sound.bleat(1.5)
+        sound.select()
+        buzz(40)
+        hud?.event('lamb', t('lostLamb'))
+        break
+      case 'lambHome':
+        sound.bleat(1.55)
+        sound.coin()
+        break
+      case 'herb': {
+        const h = day.valley.herbs[e.herb]
+        pasture?.puff(h.x, h.y, 1.5)
+        sound.woolTick(2)
+        break
+      }
+      case 'milkUp':
+        if (e.sheep % 3 === 0) sound.woolTick(1)
+        pasture?.milkUp(e.sheep)
+        break
+      case 'cabbage':
+        hud?.cabbageBite()
+        pasture?.cabbageBite(e.sheep)
+        if (e.sheep % 2 === 0) sound.bleat(0.8)
+        break
+      case 'fog':
+        if (e.on) hud?.event('fog', t('fogComing'))
+        break
       case 'end':
         break
     }
@@ -690,7 +755,10 @@ function nearestThreat(): { x: number; y: number } | null {
 
 function cameraGoal(portrait: boolean): { x: number; y: number; zoom: number } {
   if (mode === 'title') return { x: day.flock.x, y: day.flock.y - 4, zoom: 1 }
-  if (mode === 'ending' || mode === 'results' || mode === 'shop') return { x: day.valley.home.x, y: day.valley.home.y - 10, zoom: 1 }
+  if (mode === 'ending' || mode === 'results') return { x: day.valley.home.x, y: day.valley.home.y - 10, zoom: 1 }
+  // The salaš: the pen and the buildings beside it, with the meadows and the wood behind (the critic's rule).
+  if (mode === 'shop') return { x: day.valley.home.x + 6, y: day.valley.home.y + 36, zoom: 2.2 }
+  if (mode === 'map' || mode === 'card') return { x: day.flock.x, y: day.flock.y - 4, zoom: 1 }
   const sh = day.shepherd
   const flock = day.flock.out > 0 ? day.flock : sh
   // The shepherd sits a little below the middle, so more of the way ahead shows.
@@ -718,7 +786,7 @@ function frame(now: number): void {
 
   const logicStart = performance.now()
   const stepsBefore = Math.round(day.time * 60)
-  if (mode === 'title') {
+  if (mode === 'title' || mode === 'map' || mode === 'card' || (mode === 'shop' && !day.level)) {
     // The clock is held at the golden hour; the bot only nudges the shepherd now and then.
     day.time = day.length * ATTRACT_HOUR
     advance(day, realDt, (s) => (Math.floor(lastFrame / 6000) % 3 === 0 ? thumbInput(attractBot, s) : NO_INPUT))
@@ -750,7 +818,8 @@ function frame(now: number): void {
   if (pasture) {
     pasture.selected = selected && mode === 'day'
     if (!pasture.selected) pasture.hover = null
-    pasture.aim(view, portrait, (mode === 'title' ? 0.85 : userZoom * frameZoom) * captureZoom, mode === 'title' ? 1.12 : PLAY_PITCH)
+    const backdrop = mode === 'title' || mode === 'map' || mode === 'card'
+    pasture.aim(view, portrait, (backdrop ? 0.85 : mode === 'shop' ? 2.2 : userZoom * frameZoom) * captureZoom, backdrop ? 1.12 : mode === 'shop' ? 0.85 : PLAY_PITCH)
     const renderStart = performance.now()
     pasture.render(day, now / 1000, reduceMotion())
     const hudStart = performance.now()
@@ -788,6 +857,7 @@ async function boot(): Promise<void> {
       .loadCharacterModels(import.meta.env.BASE_URL)
       .then((models) => pasture?.useModels(models))
       .catch((error: unknown) => console.warn('Characters did not load; keeping the procedural figures.', error))
+  applyLooks()
   goTitle()
   if (hooks) {
     Object.assign(window, {
@@ -800,6 +870,16 @@ async function boot(): Promise<void> {
         info: () => pasture!.renderer.info.render,
         toScreen: (x: number, y: number, lift = 0) => pasture!.toScreen(x, y, innerWidth, innerHeight, lift),
         selected: () => selected,
+        /** Straight into a level's day (tests and captures). */
+        startLevel: (id: number) => startLevel(id),
+        openCard: (id: number) => openCard(id),
+        openMap: () => openMap(),
+        openSalas: () => openSalas(openMap),
+        setProgress: (p: Partial<Saved['progress']>) => {
+          saved = { ...saved, progress: { ...saved.progress, ...p } }
+          persist()
+          applyLooks()
+        },
         zoom: (z: number) => {
           captureZoom = z
         },
@@ -811,6 +891,19 @@ async function boot(): Promise<void> {
         select: (on: boolean) => {
           selected = on
         },
+        /** v1: the level bot's choice for this moment (tools/thumb-browser.ts with LEVELS=…). */
+        levelThumb: (() => {
+          let bot: LevelBot | null = null
+          let botDay: DayState | null = null
+          return (style: LevelBotStyle) => {
+            if (botDay !== day) {
+              bot = createLevelBot(day.seed, style)
+              botDay = day
+            }
+            const input = levelBotInput(bot!, day)
+            return { target: input.target, whistle: input.whistle, goto: input.goto ?? null, chase: input.chase ?? null, home: input.home ?? false }
+          }
+        })(),
         /** The one-thumb bot's choice for this moment, for tools/thumb-browser.ts. */
         thumb: (() => {
           let bot: ThumbBot | null = null

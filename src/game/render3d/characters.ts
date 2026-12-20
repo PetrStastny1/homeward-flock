@@ -1,4 +1,4 @@
-import { AnimationMixer, Box3, Color, Group, Mesh, MeshBasicMaterial, Object3D, Vector3, type AnimationAction, type AnimationClip, type Material, type MeshStandardMaterial } from 'three'
+import { AnimationMixer, Box3, Color, Group, Mesh, MeshBasicMaterial, MeshToonMaterial, Object3D, Vector3, type AnimationAction, type AnimationClip, type Material, type MeshStandardMaterial } from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
@@ -267,9 +267,22 @@ export class CharacterFactory {
     // A black-and-white sheepdog: different coat, curled tail carried high, smaller, warm rim.
     this.dogMaterials = toonMaterials(models.dog, { Main: { colour: '#22201f' }, Main_Light: { colour: '#f6f1e7' } }, '#fff1d6', 0.3, 2.4)
     // Valašský shepherd: linen shirt, brown trousers, warm skin.
-    this.shepherdMaterials = toonMaterials(models.shepherd, { Shirt: { colour: '#f1e8d4' }, Pants: { colour: '#6b4a30' }, Skin: { colour: '#e2ad86' }, Hair: { colour: '#5a3b25' }, Eyes: { colour: '#2a1f1a' } }, '#fff1d6', 0.28, 2.4)
+    this.shepherdMaterials = toonMaterials(models.shepherd, { Shirt: { colour: '#c8442f' }, Pants: { colour: '#5a3b25' }, Skin: { colour: '#e2ad86' }, Hair: { colour: '#5a3b25' }, Eyes: { colour: '#2a1f1a' } }, '#fff1d6', 0.28, 2.4)
     this.hat = rimMaterial('#fff1d6', 0.2)
     this.crook = rimMaterial('#fff1d6', 0.2)
+  }
+
+  /**
+   * v1 looks: the hat's colour (null: the black valašský hat with its red band) and the shirt's (null: the folk
+   * red that makes him stand out from the cream flock).
+   */
+  tint(hat: string | null, shirt: string | null): void {
+    const h = this.hat as MeshToonMaterial
+    h.vertexColors = !hat
+    h.color.set(hat ?? '#ffffff')
+    h.needsUpdate = true
+    const s = this.shepherdMaterials.get('Shirt') as MeshToonMaterial | undefined
+    s?.color.set(shirt ?? '#c8442f')
   }
 
   /** The wolf material whose rim strength the pasture pulses. */

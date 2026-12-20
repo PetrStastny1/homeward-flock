@@ -5,6 +5,7 @@
 // The clock is stepped (?manual), so it runs the same on a machine without a GPU.
 //
 // Usage: node tools/capture/thumb-browser.ts <baseUrl>
+// v1: LEVELS=1,5,10 plays those levels (from the day card, no upgrades) with the level bot (STYLE=careful|human).
 // Env: START_DAY=1 VIEW=390x844 DPR=1 DAYS=3 STYLE=careful|human|linger FPS=20 SHOTS="1@8,3@70" (day@seconds) SHOT_RESULTS=1 SHOT_SHOP=1
 //      VIDEO_DAY=1 VIDEO_EVERY=4 (one video frame every N steps) OUT=/tmp/hf-capture
 import { chromium, type CDPSession, type Page } from '@playwright/test'
@@ -47,6 +48,7 @@ const page: Page = await context.newPage()
 page.on('pageerror', (e) => console.log('pageerror:', e.message))
 // START_DAY=3 begins on that day (with the upgrades a careful player would have by then), e.g. for a video.
 const startDay = Number(process.env.START_DAY ?? 1)
+const levelIds = process.env.LEVELS ? process.env.LEVELS.split(',').map(Number) : null
 await page.addInitScript((start) => {
   localStorage.clear()
   if (start > 1) localStorage.setItem('homeward-flock.v1', JSON.stringify({ progress: { day: start, coins: 40, upgrades: start > 2 ? ['shears'] : [], history: [] }, sound: false, locale: null }))
@@ -91,7 +93,8 @@ const snapshot = () =>
     const h = (window as unknown as { homeward: { state: () => { time: number; started: boolean; result: Snapshot['result']; shepherd: P; wolves: (P & { state: string; timer: number })[] }; mode: () => string; thumb: (s: string) => { whistle: boolean; goto: P | null; chase: number | null; home: boolean }; toScreen: (x: number, y: number, lift?: number) => P & { behind: boolean } } }).homeward
     const state = h.state()
     const mode = h.mode()
-    const choice = mode === 'day' ? h.thumb(s) : { whistle: false, goto: null, chase: null, home: false }
+    const levels = (window as unknown as { levelsMode?: boolean }).levelsMode
+    const choice = mode === 'day' ? (levels ? (h as unknown as { levelThumb: typeof h.thumb }).levelThumb(s) : h.thumb(s)) : { whistle: false, goto: null, chase: null, home: false }
     // v6: the Home button is pressed only once the screen shows the home call (glowing button or the red
     // countdown): the human-like bot plays on visual cues, with the sound off.
     const called = !!document.querySelector('[data-testid="home-button"][data-calling], [data-testid="home-timer"][data-mode="call"], [data-testid="home-timer"][data-mode="now"]')
@@ -125,8 +128,13 @@ const snapshot = () =>
 
 const results: Snapshot['result'][] = []
 let videoFrame = 0
-for (let d = 1; d <= days; d++) {
-  await page.getByTestId(d === 1 ? (startDay > 1 ? 'continue' : 'play') : 'back').click()
+if (levelIds) await page.evaluate(() => Object.assign(window, { levelsMode: true }))
+const rounds = levelIds ? levelIds.length : days
+for (let d = 1; d <= rounds; d++) {
+  if (levelIds) {
+    await page.evaluate((id) => (window as unknown as { homeward: { openCard: (id: number) => void } }).homeward.openCard(id), levelIds[d - 1])
+    await page.getByTestId('start-level').click()
+  } else await page.getByTestId(d === 1 ? (startDay > 1 ? 'continue' : 'play') : 'back').click()
   let n = 0
   const taken = new Set<string>()
   // The intro splash fades by itself; the day starts at the first touch.
@@ -191,10 +199,11 @@ for (let d = 1; d <= days; d++) {
   await page.getByTestId('results').waitFor()
   const result = (await snapshot()).result
   results.push(result)
-  console.log(`day ${d} (${taps} taps so far): home ${result!.home}/${result!.total} (${Math.round((result!.home / result!.total) * 100)}%), chased ${result!.chased}, left out ${result!.ranAway}, wool ${result!.wool.toFixed(1)}, stars ${result!.stars}`)
+  console.log(`${levelIds ? `level ${levelIds[d - 1]}` : `day ${d}`} (${taps} taps so far): home ${result!.home}/${result!.total} (${Math.round((result!.home / result!.total) * 100)}%), chased ${result!.chased}, left out ${result!.ranAway}, wool ${result!.wool.toFixed(1)}, stars ${result!.stars}${levelIds ? `, goal ${(result as unknown as { goalMet: boolean }).goalMet ? 'met' : 'missed'}` : ''}`)
   await page.waitForTimeout(1800)
   if (videoDay === d) for (let i = 0; i < 30; i++) await page.screenshot({ path: `${out}/frames/${String(videoFrame++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 88 })
   if (process.env.SHOT_RESULTS) await page.screenshot({ path: `${out}/day${d}-results.png` })
+  if (levelIds) continue
   await page.getByTestId('shop').click()
   for (const id of ['shears', 'fence', 'dog2']) {
     const b = page.getByTestId(`buy-${id}`)

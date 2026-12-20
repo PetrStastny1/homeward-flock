@@ -3,6 +3,8 @@ import {
   BackSide,
   BufferGeometry,
   CircleGeometry,
+  GreaterDepth,
+  TorusGeometry,
   Color,
   DataTexture,
   DirectionalLight,
@@ -41,7 +43,9 @@ import {
 import { BRIDGE_WIDTH, BRIDGES, DUSK_AT, FOREST_MARGIN, GOLDEN_AT, PEN, STREAM_HALF, TILE, VALLEY_LENGTH, VALLEY_WIDTH } from '../logic/config.ts'
 import { dayFraction, type DayState } from '../logic/day.ts'
 import { seeded } from '../logic/rng.ts'
-import { streamAt, type Valley } from '../logic/valley.ts'
+import { KIND, streamAt, type Valley } from '../logic/valley.ts'
+import type { Buildings, BuildingId, CosmeticId } from '../logic/salas.ts'
+import { buildLevelProps, buildSalas, salasSpot, type LevelProps } from './salas3d.ts'
 import {
   beechGeometry,
   bellGeometry,
@@ -70,7 +74,10 @@ import { barkTexture, eyesTexture, plusWoolTexture, softDot, starTexture } from 
 /** Texels per grass tile along each side: enough for flowers and noise, few enough to upload often. */
 const TEXELS = 4
 const MAX_SHEEP = 48
-const MAX_DOGS = 2
+const MAX_DOGS = 3
+const MAX_LAMBS = 4
+/** v1: sheep closer than this to the shepherd are drawn see-through (screen-door), so he never hides in the flock. */
+const SEE_THROUGH = 2.8
 const MAX_WOLVES = 4
 const PUFFS = 14
 const PATH_DOTS = 48
@@ -142,6 +149,16 @@ const TUFT_GOOD = new Color('#7cb85a')
 const TUFT_LUSH = new Color('#5aa548')
 const SHORN = new Color('#dcd7cd')
 const FULL = new Color('#ffffff')
+/** v1: a village sheep's fleece is a little grey (lent sheep, half-price wool). */
+const VILLAGE = new Color('#d9d6de')
+const LAMB = new Color('#fffaf0')
+const CLOVER = srgb('#6fb87a')
+const CLOVER_FLOWER = srgb('#ffffff')
+const HERB_FLOWER = srgb('#a86bd6')
+const ALPINE_FLOWER = srgb('#ffd34d')
+const CABBAGE_SOIL = srgb('#8a6a46')
+const HAT_TINT: Partial<Record<CosmeticId, string>> = { hatBlack: '#3a3634', hatStraw: '#e6c46e', hatGreen: '#3f7a2d' }
+const SHIRT_TINT: Partial<Record<CosmeticId, string>> = { cloakBlue: '#3c6fb0', cloakOchre: '#d08a2a' }
 
 /**
  * Breaks up the grass texture's tiles with world-space noise: patches of lighter and darker turf, fine
@@ -318,6 +335,18 @@ export class Pasture {
   private readonly chaseRing: Mesh
   private readonly chaseDashes: InstancedMesh
   private readonly penLight = new PointLight('#ffb35c', 0, 40, 1.6)
+  /** v1 shepherd visibility: a soft ochre halo on the ground, an ochre silhouette where the flock hides him. */
+  private readonly halo: Mesh
+  private readonly xray = new MeshBasicMaterial({ color: '#f08a1c', transparent: true, opacity: 0.62, depthFunc: GreaterDepth, depthWrite: false, fog: false })
+  private readonly sheepMaterial: RimMaterial
+  private readonly seeThrough = { value: new Vector3(0, 0, 0) }
+  private readonly lambRings: Mesh[] = []
+  private readonly ramRibbon: Mesh
+  private readonly bellMaterial: MeshLambertMaterial
+  private salas: Object3D | null = null
+  private props: LevelProps | null = null
+  private factory: CharacterFactory | null = null
+  private looks: { hat: string | null; shirt: string | null } = { hat: null, shirt: null }
   private readonly penGlow: Sprite
   private readonly windowGlow: Sprite
   private readonly whistleRing: Mesh
@@ -370,13 +399,24 @@ export class Pasture {
     this.sky.renderOrder = -1
     this.scene.add(this.sky)
 
-    this.fleece = new InstancedMesh(fleeceGeometry(), this.figure, MAX_SHEEP)
-    this.heads = new InstancedMesh(sheepHeadGeometry(), this.figure, MAX_SHEEP)
-    this.legs = new InstancedMesh(legGeometry(), this.figure, MAX_SHEEP * 4)
-    this.bell = new InstancedMesh(bellGeometry(), this.figure, 1)
-    for (let i = 0; i < MAX_SHEEP; i++) this.fleece.setColorAt(i, FULL)
+    // v1: the sheep's own material, which leaves out every other pixel near the shepherd (no sorting needed).
+    this.sheepMaterial = rimMaterial('#fff1d6', 0.28)
+    const rimCompile = this.sheepMaterial.onBeforeCompile
+    this.sheepMaterial.customProgramCacheKey = () => 'rim-sheep-see-through'
+    this.sheepMaterial.onBeforeCompile = (shader, renderer) => {
+      rimCompile.call(this.sheepMaterial, shader, renderer)
+      shader.uniforms.seeThrough = this.seeThrough
+      shader.vertexShader = `varying vec3 vSheepWorld;\n${shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef USE_INSTANCING\nvSheepWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\n#else\nvSheepWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif')}`
+      shader.fragmentShader = `uniform vec3 seeThrough;\nvarying vec3 vSheepWorld;\n${shader.fragmentShader.replace('void main() {', `void main() {\n  if (seeThrough.z > 0.5 && distance(vSheepWorld.xz, seeThrough.xy) < ${SEE_THROUGH.toFixed(1)} && vSheepWorld.z > seeThrough.y - 0.8 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 1.0) discard;`)}`
+    }
+    this.fleece = new InstancedMesh(fleeceGeometry(), this.sheepMaterial, MAX_SHEEP + MAX_LAMBS)
+    this.heads = new InstancedMesh(sheepHeadGeometry(), this.sheepMaterial, MAX_SHEEP + MAX_LAMBS)
+    this.legs = new InstancedMesh(legGeometry(), this.sheepMaterial, (MAX_SHEEP + MAX_LAMBS) * 4)
+    this.bellMaterial = new MeshLambertMaterial({ color: '#ffffff', vertexColors: true })
+    this.bell = new InstancedMesh(bellGeometry(), this.bellMaterial, 1)
+    for (let i = 0; i < MAX_SHEEP + MAX_LAMBS; i++) this.fleece.setColorAt(i, FULL)
     const shadowMaterial = new MeshBasicMaterial({ map: this.dot, color: '#24401c', transparent: true, opacity: 0.34, depthWrite: false })
-    this.shadows = new InstancedMesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shadowMaterial, MAX_SHEEP + 2 + MAX_DOGS + MAX_WOLVES)
+    this.shadows = new InstancedMesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shadowMaterial, MAX_SHEEP + MAX_LAMBS + 2 + MAX_DOGS + MAX_WOLVES)
     this.shadows.renderOrder = 1
     for (const m of [this.fleece, this.heads, this.legs, this.bell, this.shadows]) {
       m.frustumCulled = false
@@ -391,6 +431,24 @@ export class Pasture {
     this.ghost.root.visible = false
     this.ghost.root.traverse((o) => (o.renderOrder = 3))
     this.scene.add(this.shepherd.root, this.ghost.root)
+    this.toShepherdLayer(this.shepherd.root)
+    // Lights reach the shepherd's own pass too (layer 1).
+    for (const light of [this.hemi, this.sun, this.penLight]) light.layers.enable(1)
+    // A soft ochre halo on the ground round him, always there, so the eye finds him first.
+    this.halo = new Mesh(new RingGeometry(0.55, 1, 40).rotateX(-Math.PI / 2), new MeshBasicMaterial({ map: this.dot, color: '#ffb347', transparent: true, opacity: 0.75, depthWrite: false }))
+    this.halo.renderOrder = 2
+    this.scene.add(this.halo)
+    // The ram's red show ribbon, and pulsing rings round lost lambs.
+    this.ramRibbon = new Mesh(new TorusGeometry(0.42, 0.13, 8, 18), new MeshLambertMaterial({ color: '#d6342b', emissive: '#6e1c16' }))
+    this.ramRibbon.visible = false
+    this.scene.add(this.ramRibbon)
+    for (let i = 0; i < MAX_LAMBS; i++) {
+      const ring = new Mesh(new RingGeometry(0.8, 1, 36).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: '#ffd25e', transparent: true, opacity: 0.9, depthWrite: false }))
+      ring.renderOrder = 2
+      ring.visible = false
+      this.lambRings.push(ring)
+      this.scene.add(ring)
+    }
     const flat = (inner: number, colour: string, opacity: number) => {
       const m = new Mesh(new RingGeometry(inner, 1, 48).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: colour, transparent: true, opacity, depthWrite: false }))
       m.renderOrder = 2
@@ -489,6 +547,8 @@ export class Pasture {
    */
   useModels(models: CharacterModels): void {
     const factory = new CharacterFactory(models, { colour: '#ff2a14', strength: 1.1, power: 4.5 })
+    this.factory = factory
+    factory.tint(this.looks.hat, this.looks.shirt)
     this.wolfRims = [this.wolfMaterial, ...(factory.wolfRimMaterials().filter((m) => 'rimStrength' in m) as RimMaterial[])]
     const swap = <T extends { root: Group }>(old: T, next: T, scale: number): T => {
       next.root.scale.setScalar(scale)
@@ -498,6 +558,7 @@ export class Pasture {
       return next
     }
     this.shepherd = swap(this.shepherd, factory.shepherd(), SHEPHERD_SCALE)
+    this.toShepherdLayer(this.shepherd.root)
     this.ghost = swap(this.ghost, factory.ghost(this.ghostMaterial), SHEPHERD_SCALE)
     this.ghost.root.traverse((o) => (o.renderOrder = 3))
     for (let i = 0; i < this.dogs.length; i++) this.dogs[i] = swap(this.dogs[i], factory.dog(), DOG_SCALE)
@@ -507,6 +568,48 @@ export class Pasture {
 
   /** True once the glTF characters replaced the procedural ones. */
   modelsInUse = false
+
+  /** The shepherd is drawn in his own pass (layer 1): the x-ray silhouette needs the world's depth without him. */
+  private toShepherdLayer(root: Object3D): void {
+    root.traverse((o) => o.layers.set(1))
+  }
+
+  /** v1: the salaš buildings by the pen, at their tiers. */
+  setSalas(b: Buildings): void {
+    if (this.salas) {
+      this.scene.remove(this.salas)
+      this.salas.traverse((o) => (o instanceof Mesh || o instanceof InstancedMesh ? o.geometry.dispose() : undefined))
+    }
+    this.salas = buildSalas(b)
+    this.scene.add(this.salas)
+  }
+
+  /** v1 looks: hat, vest and the bell ewe's golden bell. */
+  setLooks(hat: CosmeticId | null, cloak: CosmeticId | null, goldBell: boolean): void {
+    this.looks = { hat: (hat && HAT_TINT[hat]) ?? null, shirt: (cloak && SHIRT_TINT[cloak]) ?? null }
+    this.factory?.tint(this.looks.hat, this.looks.shirt)
+    this.bellMaterial.color.set(goldBell ? '#ffd23c' : '#ffffff')
+    this.bellMaterial.emissive.set(goldBell ? '#7a4b10' : '#000000')
+  }
+
+  /** A burst of sparkles over a building just bought. */
+  celebrate(id: BuildingId | null): void {
+    const at = id ? salasSpot(id) : new Vector3(PEN.x1 + 8 - VALLEY_WIDTH / 2, 3, (PEN.y0 + PEN.y1) / 2 - VALLEY_LENGTH / 2)
+    for (let k = 0; k < 6; k++) this.spawnFx(this.star, k % 2 ? '#ffe07a' : '#ffffff', at.clone().add(new Vector3((k - 2.5) * 0.9, k * 0.3, 0)), 0.9, 0.8, 1.6, 2.4)
+  }
+
+  /** A milk drop over a ewe whose udder just filled a quarter (clover). */
+  milkUp(sheep: number): void {
+    this.pendingMilk.push(sheep)
+  }
+
+  /** A red flash and a falling coin over a sheep in the neighbour's cabbage. */
+  cabbageBite(sheep: number): void {
+    this.pendingCabbage.push(sheep)
+  }
+
+  private readonly pendingMilk: number[] = []
+  private readonly pendingCabbage: number[] = []
 
   setSize(width: number, height: number, pixelRatio: number): void {
     this.renderer.setPixelRatio(pixelRatio)
@@ -659,7 +762,11 @@ export class Pasture {
     if (valley === this.valley) return
     this.valley = valley
     for (const child of this.valleyGroup.children) {
-      if (!(child instanceof Mesh)) continue
+      if (!(child instanceof Mesh)) {
+        // The level props share their materials; only their geometry is theirs.
+        child.traverse((o) => (o instanceof Mesh ? o.geometry.dispose() : undefined))
+        continue
+      }
       child.geometry.dispose()
       for (const material of [child.material].flat()) if (material !== this.toon) material.dispose()
     }
@@ -711,10 +818,13 @@ export class Pasture {
       this.tuftBase[k * 3 + 1] = (r + 0.2 + rand() * 0.6) * TILE - L / 2
       this.tuftBase[k * 3 + 2] = rand() * 6
       // Flower meadows carry clumps of flowers; they shrink away as the flock grazes them.
-      const flower = q > 0.7 && rand() < (q > 1 ? 0.55 : 0.25)
+      const kind = valley.kind[tile]
+      const flower = kind !== KIND.cabbage && q > 0.7 && rand() < (q > 1 || kind === KIND.clover || kind === KIND.herbs ? 0.55 : 0.25)
       if (flower) {
         this.tuftSlot[k] = -(nBlooms + 1)
-        blooms.setColorAt(nBlooms++, colour.setRGB(0.92 + rand() * 0.08, 0.92 + rand() * 0.08, 0.92 + rand() * 0.08))
+        if (kind === KIND.clover) blooms.setColorAt(nBlooms++, colour.set('#ffffff').lerp(tmpB.set('#ffb3c8'), rand() * 0.4))
+        else if (kind === KIND.herbs) blooms.setColorAt(nBlooms++, colour.set('#b98ae6'))
+        else blooms.setColorAt(nBlooms++, colour.setRGB(0.92 + rand() * 0.08, 0.92 + rand() * 0.08, 0.92 + rand() * 0.08))
       } else {
         this.tuftSlot[k] = nTufts
         tufts.setColorAt(nTufts++, colour.copy(TUFT_GOOD).lerp(TUFT_LUSH, Math.min(1, q)).multiplyScalar(0.9 + rand() * 0.2))
@@ -810,6 +920,9 @@ export class Pasture {
       bloomMesh.setColorAt(i, b.c)
     })
     this.valleyGroup.add(clumpMesh, bloomMesh)
+    // v1 level props: the cabbage field, herb bunches, the shortcut bridge.
+    this.props = buildLevelProps(valley, this.toon)
+    this.valleyGroup.add(this.props.group)
   }
 
   /** Repaints the grass texels of tiles whose grass changed since the last paint. */
@@ -831,8 +944,13 @@ export class Pasture {
       const y = (r0 / TEXELS + 0.5) * TILE
       const inPen = x > PEN.x0 && x < PEN.x1 && y > PEN.y0 - 1
       let base: Color
+      const kind = valley.kind[tile]
       if (q === 0) base = inPen ? DIRT : x < FOREST_MARGIN || x > valley.width - FOREST_MARGIN || y < FOREST_MARGIN ? FOREST_FLOOR : POOR
+      else if (kind === KIND.clover) base = colour.copy(POOR).lerp(CLOVER, Math.min(1, q * 1.2))
+      else if (kind === KIND.cabbage) base = CABBAGE_SOIL
       else base = colour.copy(POOR).lerp(q < 0.5 ? GOOD : LUSH, q < 0.5 ? q * 2 : Math.min(1, (q - 0.5) * 2))
+      // v1: each meadow kind has its own blossom (white clover, purple herbs, gold alpine flowers).
+      const bloomTint = kind === KIND.clover ? CLOVER_FLOWER : kind === KIND.herbs ? HERB_FLOWER : kind === KIND.alpine ? ALPINE_FLOWER : null
       const lush = q === 0 ? base : tmpA.copy(GRAZED).lerp(base, 0.15 + 0.85 * g)
       for (let dy = 0; dy < TEXELS; dy++) {
         for (let dx = 0; dx < TEXELS; dx++) {
@@ -845,10 +963,11 @@ export class Pasture {
           // The alpine meadow is thick with flowers, so it reads as the prize from afar.
           // A faint hint of blossom in the turf of the flower meadows; the flowers themselves are 3D clumps.
           if (flower >= 0 && q > 0.65 && g > 0.45) {
-            const f = FLOWERS[flower]
-            r += (f.r - r) * 0.25
-            gg += (f.g - gg) * 0.25
-            b += (f.b - b) * 0.25
+            const f = bloomTint && flower % 2 === 0 ? bloomTint : FLOWERS[flower]
+            const k = bloomTint ? 0.55 : 0.25
+            r += (f.r - r) * k
+            gg += (f.g - gg) * k
+            b += (f.b - b) * k
           }
           const o = t * 4
           this.grassData[o] = Math.min(255, r * 255)
@@ -976,6 +1095,10 @@ export class Pasture {
     this.skyMaterial.uniforms.horizon.value.copy(light.sky)
     this.sky.position.copy(this.camera.position)
     this.fog.color.copy(light.sky)
+    // v1 fog: the valley's haze closes in (the HUD greys the screen round the shepherd on top of it).
+    if (state.fog > 0) this.fog.color.lerp(tmpB.set('#dfe5e8'), state.fog)
+    this.fog.near = 95 - 50 * state.fog
+    this.fog.far = 340 - 230 * state.fog
     this.hemi.color.copy(light.hemiSky)
     this.hemi.groundColor.copy(light.hemiGround)
     this.hemi.intensity = light.hemiPower
@@ -1033,7 +1156,7 @@ export class Pasture {
       const shown = Math.floor(s.wool * 4 + 1e-6) / 4
       this.woolPop[s.id] += dt
       const pop = reduceMotion ? 0 : this.woolPop[s.id] < 0.45 ? Math.sin((this.woolPop[s.id] / 0.45) * Math.PI) * 0.18 : 0
-      const size = (0.66 + Math.min(1, shown) * 0.5 + Math.max(0, shown - 1) * 0.35) * SHEEP_SCALE * (1 + pop)
+      const size = (0.66 + Math.min(1, shown) * 0.5 + Math.max(0, shown - 1) * 0.35) * SHEEP_SCALE * (1 + pop) * (s.kind === 'ram' ? 1.2 : 1)
       const bob = reduceMotion ? 0 : Math.abs(Math.sin(ph)) * Math.min(0.12, speed * 0.04)
       const hip = 0.42 * SHEEP_SCALE
       const bodyY = hip + 0.32 * size + bob
@@ -1045,7 +1168,12 @@ export class Pasture {
       tilt.setFromAxisAngle(new Vector3(1, 0, 0), reduceMotion ? 0 : Math.sin(ph) * Math.min(0.08, speed * 0.03))
       m.compose(pos.set(x, bodyY, z), q.clone().multiply(tilt), scl.set(size, size * 0.92, size))
       this.fleece.setMatrixAt(n, m)
-      this.fleece.setColorAt(n, tint.copy(SHORN).lerp(FULL, Math.min(1, shown)))
+      this.fleece.setColorAt(n, tint.copy(SHORN).lerp(s.village ? VILLAGE : FULL, Math.min(1, shown)))
+      if (s.kind === 'ram') {
+        this.ramRibbon.visible = s.state !== 'bolting'
+        this.ramRibbon.position.set(x + Math.cos(s.heading) * 0.42 * size, bodyY + 0.12 * size, z + Math.sin(s.heading) * 0.42 * size)
+        this.ramRibbon.rotation.set(0, -s.heading + Math.PI / 2, 0)
+      }
       // Head: down in the grass while grazing, looking round when standing, steady when walking.
       const graze = s.grazing ? 1 : 0
       const cos = Math.cos(s.heading)
@@ -1078,6 +1206,43 @@ export class Pasture {
       this.shadows.setMatrixAt(shadows++, m)
       n++
     }
+    // v1 lambs: small, quick, with a pulsing gold ring while they are lost.
+    state.lambs.forEach((lamb, i) => {
+      const ring = this.lambRings[i]
+      if (ring) {
+        ring.visible = lamb.state === 'lost' && state.started
+        ring.position.set(lamb.x - W / 2, 0.07, lamb.y - L / 2)
+        ring.scale.setScalar(1.6 + (reduceMotion ? 0 : 0.35 * Math.sin(now * 6)))
+      }
+      if (lamb.state === 'home' && n >= MAX_SHEEP + MAX_LAMBS) return
+      const size = 0.62 * SHEEP_SCALE
+      const v = Math.hypot(lamb.vx, lamb.vy)
+      const shake = lamb.state === 'lost' && !reduceMotion ? Math.sin(now * 18 + i) * 0.06 : 0
+      const lx = lamb.x - W / 2
+      const lz = lamb.y - L / 2
+      const hop = reduceMotion ? 0 : Math.abs(Math.sin(now * 10 + i)) * Math.min(0.25, v * 0.05)
+      const bodyY = 0.42 * SHEEP_SCALE * 0.7 + 0.3 * size + hop
+      q.setFromAxisAngle(up, -lamb.heading + shake)
+      m.compose(pos.set(lx, bodyY, lz), q, scl.set(size, size * 0.95, size))
+      this.fleece.setMatrixAt(n, m)
+      this.fleece.setColorAt(n, LAMB)
+      const cos = Math.cos(lamb.heading)
+      const sin = Math.sin(lamb.heading)
+      const hx = 0.5 * size + 0.05
+      m.compose(pos.set(lx + cos * hx, bodyY + 0.18 * size, lz + sin * hx), q, scl.set(SHEEP_SCALE * 0.75, SHEEP_SCALE * 0.75, SHEEP_SCALE * 0.75))
+      this.heads.setMatrixAt(n, m)
+      for (let k = 0; k < 4; k++) {
+        const lxk = (k < 2 ? 0.3 : -0.3) * size
+        const lzk = k % 2 === 0 ? 0.18 * size : -0.18 * size
+        const legTop = bodyY - 0.25 * size
+        m.compose(pos.set(lx + cos * lxk - sin * lzk, legTop, lz + sin * lxk + cos * lzk), q, scl.set(SHEEP_SCALE * 0.7, legTop, SHEEP_SCALE * 0.7))
+        this.legs.setMatrixAt(legs++, m)
+      }
+      n++
+    })
+    if (!state.sheep.some((s) => s.kind === 'ram' && s.state !== 'gone')) this.ramRibbon.visible = false
+    // Herb bunches disappear as they are picked.
+    if (this.props) this.props.herbs.forEach((h, i) => (h.visible = !state.herbsPicked[i]))
     this.fleece.count = n
     this.heads.count = n
     this.legs.count = legs
@@ -1094,6 +1259,9 @@ export class Pasture {
     this.lastHeading = sh.heading
     const swingProgress = sh.swing > 0 ? 1 - sh.swing / SWING_SECONDS : 0
     this.shepherd.root.position.set(sh.x - W / 2, 0, sh.y - L / 2)
+    this.halo.position.set(sh.x - W / 2, 0.05, sh.y - L / 2)
+    this.halo.scale.setScalar(1.25 * SHEPHERD_SCALE)
+    this.seeThrough.value.set(sh.x - W / 2, sh.y - L / 2, 1)
     // He turns into a new direction over a few frames rather than snapping round.
     let turnBy = sh.heading - this.shownHeading
     while (turnBy > Math.PI) turnBy -= Math.PI * 2
@@ -1253,6 +1421,18 @@ export class Pasture {
       this.spawnFx(this.plusWool, '#ffffff', at, 0.9, 1.3, 0.5, 2.2)
       if (!reduceMotion) this.spawnFx(this.star, '#fff3b0', at.clone().add(new Vector3(0, -0.4, 0)), 0.4, 0.6, 1.4, 0.8)
     }
+    for (const id of this.pendingMilk.splice(0)) {
+      const s = state.sheep[id]
+      if (!s || s.state === 'gone') continue
+      this.spawnFx(this.dot, '#e8f4ff', new Vector3(s.x - W / 2, 1.8 * SHEEP_SCALE, s.y - L / 2), 0.8, 0.7, 0.4, 1.6)
+    }
+    for (const id of this.pendingCabbage.splice(0)) {
+      const s = state.sheep[id]
+      if (!s) continue
+      const at = new Vector3(s.x - W / 2, 2.4 * SHEEP_SCALE, s.y - L / 2)
+      this.spawnFx(this.dot, '#ff4a32', at, 0.7, 1.2, 1.4, 0.8)
+      this.spawnFx(this.star, '#f2b62c', at.clone().add(new Vector3(0, 0.4, 0)), 0.9, 0.9, 0.2, -1.4)
+    }
     for (const e of this.fx) {
       if (e.age >= e.life) continue
       e.age += dt
@@ -1290,7 +1470,18 @@ export class Pasture {
     }
 
     const drawStart = performance.now()
+    // Pass 1: the world (layer 0). Pass 2: the shepherd's ochre silhouette wherever the world hides him (a
+    // sheep, a tree). Pass 3: the shepherd himself. Petr: "pastýř, když jde mezi ovcemi, skoro není vidět".
+    this.camera.layers.set(0)
     this.renderer.render(this.scene, this.camera)
+    this.renderer.autoClear = false
+    this.camera.layers.set(1)
+    this.scene.overrideMaterial = this.xray
+    this.renderer.render(this.scene, this.camera)
+    this.scene.overrideMaterial = null
+    this.renderer.render(this.scene, this.camera)
+    this.renderer.autoClear = true
+    this.camera.layers.set(0)
     this.drawMs = performance.now() - drawStart
     return { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles }
   }
