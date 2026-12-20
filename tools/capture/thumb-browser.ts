@@ -132,7 +132,12 @@ if (levelIds) await page.evaluate(() => Object.assign(window, { levelsMode: true
 const rounds = levelIds ? levelIds.length : days
 for (let d = 1; d <= rounds; d++) {
   if (levelIds) {
-    await page.evaluate((id) => (window as unknown as { homeward: { openCard: (id: number) => void } }).homeward.openCard(id), levelIds[d - 1])
+    // The days before it won (one star each) and the gifts that brings (the dairy with day 9), nothing bought.
+    await page.evaluate((id) => {
+      const h = (window as unknown as { homeward: { openCard: (id: number) => void; setProgress: (p: Record<string, unknown>) => void } }).homeward
+      h.setProgress({ stars: Array.from({ length: id - 1 }, () => 1), buildings: { shed: 0, pens: 0, kennel: 0, fences: 0, dairy: id >= 10 ? 1 : 0, bridge: 0 } })
+      h.openCard(id)
+    }, levelIds[d - 1])
     await page.getByTestId('start-level').click()
   } else await page.getByTestId(d === 1 ? (startDay > 1 ? 'continue' : 'play') : 'back').click()
   let n = 0

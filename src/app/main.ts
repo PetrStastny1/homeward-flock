@@ -579,6 +579,8 @@ function openSalas(back: () => void): void {
   mode = 'shop'
   hudRoot.hidden = true
   saved = { ...saved, progress: takeGifts(saved.progress, LEVELS) }
+  // The salaš is seen in clear air, even after a day that ended in the fog.
+  day.fog = 0
   applyLooks()
   show(
     salasScreen(LEVELS, saved.progress, {
