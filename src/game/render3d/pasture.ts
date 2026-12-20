@@ -363,7 +363,13 @@ export class Pasture {
     this.scene.add(this.shepherd.root, this.ghost.root)
     this.toShepherdLayer(this.shepherd.root)
     // Lights reach the shepherd's own pass too (layer 1).
-    for (const light of [this.hemi, this.sun, this.penLight]) light.layers.enable(1)
+    for (const light of [this.hemi, this.sun, this.penLight]) {
+      light.layers.enable(1)
+      light.layers.enable(2)
+    }
+    // The flock is drawn last, on its own layer, so the shepherd's x-ray silhouette shows through trees and rocks
+    // but never through the sheep (Petr: "pořád je průhledný mezi ovcemi").
+    for (const m of [this.fleece, this.heads, this.legs, this.bell]) m.layers.set(2)
     // A soft ochre halo on the ground round him, always there, so the eye finds him first.
     this.halo = new Mesh(new RingGeometry(0.55, 1, 40).rotateX(-Math.PI / 2), new MeshBasicMaterial({ map: this.dot, color: '#ffb347', transparent: true, opacity: 0.75, depthWrite: false }))
     this.halo.renderOrder = 2
@@ -1605,6 +1611,8 @@ export class Pasture {
     this.scene.overrideMaterial = this.xray
     this.renderer.render(this.scene, this.camera)
     this.scene.overrideMaterial = null
+    this.renderer.render(this.scene, this.camera)
+    this.camera.layers.set(2)
     this.renderer.render(this.scene, this.camera)
     this.renderer.shadowMap.autoUpdate = shadowAuto
     this.renderer.autoClear = true
