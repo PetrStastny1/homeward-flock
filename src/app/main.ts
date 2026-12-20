@@ -870,6 +870,13 @@ async function boot(): Promise<void> {
         info: () => pasture!.renderer.info.render,
         toScreen: (x: number, y: number, lift = 0) => pasture!.toScreen(x, y, innerWidth, innerHeight, lift),
         selected: () => selected,
+        /** Feeds one input to the next step, as a tap would (captures driven by the level bot). */
+        input: (i: { goto?: { x: number; y: number } | null; chase?: number | null; home?: boolean; whistle?: boolean }) => {
+          if (i.goto) pendingGoto = i.goto
+          if (i.chase != null) pendingChase = i.chase
+          if (i.home) pendingHome = true
+          if (i.whistle) pendingWhistle = true
+        },
         /** Straight into a level's day (tests and captures). */
         startLevel: (id: number) => startLevel(id),
         openCard: (id: number) => openCard(id),

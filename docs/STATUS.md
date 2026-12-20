@@ -24,13 +24,46 @@ Petr: "pastýř když jde mezi ovcemi skoro není vidět… je to hrozně málo 
 
 ### Level check (`npm run levels`, 10 runs per level and bot)
 
-LEVEL_TABLE
+| Level | Goal | Event | Sheep | Wolves | Unlocks | bare | upgr | 3★ | naive | ★★★ wool |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | wool 2 | none | 12 | 1 | shed1 | 100 % | 100 % | 45 % | 100 % | 6.6 |
+| 2 | home 14 | none | 14 | 1 | pens1 | 100 % | 90 % | 40 % | 100 % | 13.3 |
+| 3 | wool 3 | none | 14 | 2 | kennel1 | 100 % | 100 % | 30 % | 0 % | 10.3 |
+| 4 | herbs 4 | none | 16 | 2 | fences1 | 100 % | 100 % | 40 % | 0 % | 6.1 |
+| 5 (fair) | ram 120 % | none | 16 | 2 | bridge1, hatBlack | 100 % | 100 % | 40 % | 0 % | 18.7 |
+| 6 | lambs 1 | lamb | 16 | 1 | shed2 | 100 % | 100 % | 50 % | 0 % | 7.2 |
+| 7 | wool 8 | none | 18 | 2 | pens2 | 100 % | 100 % | 30 % | 0 % | 11.7 |
+| 8 | fog 16 | fog | 18 | 2 | kennel2 | 100 % | 100 % | 50 % | 100 % | 8 |
+| 9 | lambs 2 | lamb | 18 | 2 | dairy1 | 100 % | 100 % | 30 % | 0 % | 6.4 |
+| 10 (fair) | cheese 2 | none | 20 | 2 | fences2, hatStraw | 100 % | 100 % | 50 % | 100 % | 11.5 |
+| 11 | ram 120 % | none | 21 | 2 | dairy2 | 90 % | 100 % | 30 % | 0 % | 18.6 |
+| 12 | cheese 4 | none | 22 | 2 | shed3 | 100 % | 100 % | 40 % | 100 % | 11 |
+| 13 | home 22 | cabbage | 22 | 1 | pens3 | 100 % | 100 % | 50 % | 100 % | 13.1 |
+| 14 | herbs 4 | cabbage | 23 | 3 | cloakBlue | 100 % | 100 % | 40 % | 0 % | 13.5 |
+| 15 (fair) | ram 120 % | cabbage | 22 | 3 | kennel3, hatGreen | 100 % | 100 % | 40 % | 0 % | 19.2 |
+| 16 | fog 23 | fog | 25 | 3 | dairy3 | 100 % | 90 % | 10 % | 100 % | 12.7 |
+| 17 | cheese 4 | none | 25 | 3 | fences3 | 90 % | 100 % | 50 % | 0 % | 12.2 |
+| 18 | lambs 2 | lamb | 26 | 3 | cloakOchre | 90 % | 100 % | 40 % | 0 % | 11.3 |
+| 19 | fog 24 | fog | 27 | 3 | bellGold | 100 % | 100 % | 30 % | 100 % | 12.9 |
+| 20 (finale) | ram 120 % | fog | 26 | 3 | — | 95 % | 90 % | 35 % | 0 % | 18.9 |
 
 `bare`: careful bot with no bought upgrades (only the gifts) meets the goal; `upgr`: with the salaš a careful player has at that level (from the economy pass); `3★`: share of 3-star runs with those upgrades; `naive`: the one-meadow player. Goal targets (wool, cheese, fog) come from the 20th percentile of the bare runs (scaled down on the teaching levels), the third-star wool from the 60th percentile of the 2-star upgraded runs. Every level is won by the bare careful bot in ≥ 90 % of runs (requirement ≥ 80 %). The naive player wins only the levels a near meadow can win (all home, fog, the first cheese days): the far meadows are now the point.
 
 ### Economy (`npm run economy careful 1`)
 
-ECONOMY_TABLE
+Two careful-bot campaigns through chapter 1 in order (a lost level is replayed), buying the cheapest building tier it can after every level and looks only when no building waits for coins:
+
+| | Campaign 1 | Campaign 2 |
+|---|---|---|
+| Coins earned per level | 106–331 (mean ≈ 210) | 80–542 (mean ≈ 235) |
+| Something bought after | 13 of 20 levels | 14 of 20 levels |
+| First purchase | shed I after level 1 | pens I + shed I after level 2 |
+| By the finale | every tier I, tier II of pens, shed, fences, dairy, kennel; fences III, pens III | the same plus shed III |
+| Still to buy at the end | shed III, kennel III, dairy III (2 260) and six looks (1 440) | kennel III, dairy III (1 540) and six looks |
+| Rank at the end | 11 (Valach) | 11 (Valach) |
+| Own flock | 12 → 25 | 12 → 30 |
+
+So coins never pile up with nothing to buy in chapter 1, and the last tier-3 buildings and the looks are what replays (stars give coins only once) and chapter 2 are for.
 
 ### Checks
 
@@ -38,7 +71,15 @@ CHECKS
 
 ## Phase 2 (next)
 
-PHASE2
+- **Petr plays chapter 1** (the plan's week-1 checkpoint): does the day card make him go farther, is 3.5 min right, are the stars fair, does the salaš make him want the next level.
+- **The fair must look different** (critic condition 4): today a fair day is a red-ribbon peg, a "Jarmark" tag and the ram goal; the village with stalls and the procession through it at dusk are not built yet.
+- **Storm** (dark cloud shadow, lightning scatters the flock, grass grows back faster after it) and the **wandering ram / breeds** (merino, black sheep), then **chapter 2** "Léto na horní pastvině" (levels 21–40) from the same generator.
+- **Salašnický čuvač** (the guardian dog of the plan's level 15) as a kennel tier that guards instead of a third collie; the **tržní stánek** later.
+- **The diorama map** (the valley from above with the trail) instead of the DOM trail; the gift pegs show the building itself.
+- **Grass memory between days** (a meadow grazed today is thin tomorrow) if Petr wants the "regrows over days" literal; today it is the pre-grazed home meadows.
+- **Looks**: hats and vests are colours on the same figure; proper models, two more looks (plan: 8), the daily reward and the "next thing in N levels" bar.
+- **Hand tuning** of 1–10 and the fairs from Petr's play; the human-like bot on every level (only careful and naive check the levels now); real-phone fps with the extra shepherd pass.
+- **Before release**: the CrazyGames adapter, covers (pasture at dusk, never the salaš or the map), the critic's pass.
 
 ## v6 (Petr's feedback on v5)
 
