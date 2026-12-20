@@ -153,7 +153,8 @@ export function generateDraft(n: number, history: readonly Draft[]): Draft {
   }
   if (previous && previous.goal === goal && previous.event === event) event = event === 'none' ? 'cabbage' : 'none'
   const sheep = Math.round(CHAPTER_1.sheep[0] + (CHAPTER_1.sheep[1] - CHAPTER_1.sheep[0]) * (n / CHAPTER_1.count) + d * 2)
-  const wolves = Math.min(CHAPTER_1.wolves[1], 1 + Math.round(d * 2.2))
+  // "Every sheep home" is strict: one wolf fewer on those days.
+  const wolves = Math.max(1, Math.min(CHAPTER_1.wolves[1], 1 + Math.round(d * 2.2)) - (goal === 'home' ? 1 : 0))
   const wolfTimes = Array.from({ length: wolves }, (_, i) => Math.round((0.22 + i * (0.36 / Math.max(1, wolves - 1)) + (rand() - 0.5) * 0.04) * 100) / 100)
   const nearA = Math.floor(rand() * 3)
   const meadows: Meadow[] = [home(nearA), home((nearA + 1 + Math.floor(rand() * 2)) % 3)]

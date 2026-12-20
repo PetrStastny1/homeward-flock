@@ -291,6 +291,7 @@ export function levelResults(level: LevelSpec, result: DayResult, payout: Payout
   if (result.cheese || level.goal.type === 'cheese') line('cheese', `${result.cheese}`, `+${payout.cheese}`)
   if (result.herbs) line('herb', `${result.herbs}`, `+${payout.herbs}`)
   if (payout.cabbage) line('cabbage', t('cabbage'), `−${payout.cabbage}`, true)
+  if (payout.stars) line('star', `+${payout.newStars}`, `+${payout.stars}`)
   const total = el('div', 'pay-total')
   const coins = el('span', '', '0')
   coins.dataset.testid = 'earned'

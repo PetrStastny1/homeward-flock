@@ -1,10 +1,44 @@
-# Status: Homeward Flock prototype
+# Status: Homeward Flock
 
-Updated 2026-12-20 (v6 on branch `prototype-v2`: time to go home: timer, home call that works muted, one-tap Home, wolves mid-day; after Petr played v5).
+Updated 2026-12-20 (v1 phase 1 on branch `v1`, from `prototype-v2` c20e44e: levels, the salaš, events; after Petr played v6).
 
-- **Goal:** a 2–3 day prototype of one day on the pasture, to decide go/kill against the critic's conditions in /home/claude/research/pastyr-posudek.md (section B.6, point 7).
-- **Repo:** https://github.com/PetrStastny1/homeward-flock. Work on `prototype-v2`; `main` is fast-forwarded to it. The site (`gh-pages`) is deployed by the coordinator from `dist/` (relative base).
+- **Goal now:** v1 per the plan /home/claude/research/pastyr-postup.md. Phase 1 (this branch) = chapter 1 "Jaro pod salaší" playable end to end; Petr plays it before phase 2.
+- **Repo:** https://github.com/PetrStastny1/homeward-flock. Work on `v1`; `main` and `gh-pages` are untouched (the coordinator deploys `dist/`).
 - **Run:** `npm run dev`, then open the printed URL. `?lang=cs|en`, `?sheep=40` (flock size override), `?test` (hooks for tools), `?manual` (stepped clock for captures), `?procedural` (skip the glTF characters).
+- **Levels:** `npm run levels [runs]` rebuilds `src/content/levels.json` from `src/game/logic/campaign.ts` and the bots (about 20 min with 10 runs on 2 cores); `LEVELS=3,5 node tools/levels.ts 4` checks some levels without writing. `npm run economy [careful|human|naive] [campaigns]` plays the chapter in order with purchases.
+
+## v1 phase 1 (Petr's feedback on v6)
+
+Petr: "pastýř když jde mezi ovcemi skoro není vidět… je to hrozně málo času, aby se ovce napásly… chodím jen na jednu pastvinu a zpátky… vzdálenější pastviny nestíhám… a ani nemám důvod k nim chodit… koupil jsem si nůžky, druhého psa, rozšířil ohradu a co pak?? V podstatě sbírám peníze a nudím se."
+
+- **The shepherd always reads.** Drawn 2.4× (was 1.95), a folk-red shirt and dark trousers (the sheep are cream), a soft ochre halo on the ground under him, sheep within 2.8 m in front of him drawn see-through (every other pixel left out, no sorting), and an ochre silhouette of him wherever a sheep or a tree hides him (his own render pass on layer 1 with `GreaterDepth` against the world's depth).
+- **Longer days, real grazing.** A level day is 210 s (3.5 min; prototype days stay 100 s). A fleece fills in about 50 s on quality-1 grass (was 22 s), a tile is eaten in about 7 s by one sheep and grows back only 0.15 %/s, so a flock that stays gets less and less (unit test: each 30 s on one meadow gives less than the last; the naive bot's level 1 day: 2.0 wool in its first 20 s on the meadow, then +1.0 in the next 140 s). The home meadows by the pen were grazed yesterday (a third of their grass at dawn).
+- **Reasons to go far.** Alpine meadows (gold flowers: the thick fleece up to 1.6 and the ram's show fleece), clover (white flowers: milk), herb meadows (purple flowers: herb bunches to pick) sit 140–250 m out: the top of the valley, the stream bank, the side meadows and the high pasture beyond the stream. The drove road: when the shepherd walks more than 26 m along his path the flock closes up and walks 30 % faster without grazing detours. The bridges over the stream were closed by the stream's clearance (a bug since v3); they are open now, and the salaš's footbridge (Lávka) adds a shortcut straight above the pen. The careful bot reaches the high pasture in about 40 s and still makes the home call.
+- **Levels** (`level.ts`, `campaign.ts`, `goals.ts`). One level = one day with one goal and 1–3 stars (★ goal, ★★ + everyone home before dark, ★★★ + the bonus wool). Chapter 1 has 20 levels: 1–10, the fairs (5, 10, 15) and the finale (20) are hand-tuned in the recipe's `OVERRIDES`, 11–14 and 16–19 come from the generator (least-used goal, never the previous goal, balanced events, sawtooth difficulty). Goals: wool, all home, lost lambs, a foggy day, the ram to the fair, cheese, herbs. No two levels in a row share goal and event (unit test).
+- **Map, day card, results.** The map is a trail of day pegs up the valley with stars, fair ribbons, the finale's bell, a gift on each peg that unlocks something and the event icon on the next three. The day card shows the goal (icon and number), a hint, the flock, the wolves, the event, the three star rules and the gift. In the day a goal tracker chip leads the HUD. The results count the flock in, then the stars, the goal line, the coins (wool, cheese, herbs, first-time stars, minus the cabbage), one rank bar, the new things at the salaš, and what the next star needs; Again / Salaš / Next day.
+- **Second product.** Ewes grazing clover fill their udders (milk 0…1); at night the dairy makes cheese (3 / 2.5 / 2 milk per cheese by tier). The first dairy is a gift with level 9's win (cheese goals start at 10, so they are playable without buying).
+- **Salaš** (`salas.ts`, `progress.ts`). Six buildings that stand by the pen and grow with their tier: shearing shed (fleece price 8 / 10 / 12 / 14.5), pens (own flock room 12 / 16 / 22 / 30 and +1 / 2 / 3 lambs after each won level; found lambs join too), dog kennel (second dog, quicker dogs, third dog), fences (wider gate, wolves off the home meadow, a bigger home meadow), dairy, footbridge; plus six looks (three hats, two vests, a golden bell). A level unlocks a tier (every level 1–19 brings something), the shepherd's rank gates tier 2 and 3, coins pay. Rank from XP (stars, wool, cheese, lambs, herbs, wolves bonked): Pasáček → Honák → Valach → Bača → Starý bača. The level sets the flock size; missing own sheep are lent by the village (grey fleece, half price). The salaš sheet keeps the valley above it, camera on the pen, the meadows and the wood behind.
+- **Events, readable muted.** Lost lambs (a pulsing gold ring on the ground, a blinking lamb arrow at the screen edge, a banner when found; it trots after the shepherd and in with the Home button). Fog (the valley greys out beyond the shepherd, the haze closes in, the wolves' eyes and arrows still show; stragglers drift). The neighbour's cabbage (a fenced field with a scarecrow on the way up the valley, sheep love it, red flashes and falling coins over a sheep in it, a red bill chip; the dog drives them out first; the shepherd's paths go round it). Herb bunches (purple tufts, picked by walking over them). Wolves vary per level (1–3, their own times); the ram is too big for a lone wolf.
+- **Save v2** (`homeward-flock.v2`). The prototype save migrates once: coins kept, shears/fence/second dog become the first tier of the shed/fences/kennel, settings and language kept, levels start at 1. Every field is checked on load. A level in progress resumes from Continue.
+- **Bots** (`levelbot.ts`): careful (plans for the goal: lambs first, clover for cheese, the alpine meadow for the ram, herb bunches; moves on when a meadow is grazed out; answers every wolf near the flock; whistles a spread flock or sheep in the cabbage; Home on the home call), human (chases every wolf, no whistle), naive (the nearest good meadow all day, Home on the call: Petr's "one pasture and back").
+
+### Level check (`npm run levels`, 10 runs per level and bot)
+
+LEVEL_TABLE
+
+`bare`: careful bot with no bought upgrades (only the gifts) meets the goal; `upgr`: with the salaš a careful player has at that level (from the economy pass); `3★`: share of 3-star runs with those upgrades; `naive`: the one-meadow player. Goal targets (wool, cheese, fog) come from the 20th percentile of the bare runs (scaled down on the teaching levels), the third-star wool from the 60th percentile of the 2-star upgraded runs. Every level is won by the bare careful bot in ≥ 90 % of runs (requirement ≥ 80 %). The naive player wins only the levels a near meadow can win (all home, fog, the first cheese days): the far meadows are now the point.
+
+### Economy (`npm run economy careful 1`)
+
+ECONOMY_TABLE
+
+### Checks
+
+CHECKS
+
+## Phase 2 (next)
+
+PHASE2
 
 ## v6 (Petr's feedback on v5)
 

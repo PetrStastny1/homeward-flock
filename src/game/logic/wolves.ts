@@ -243,7 +243,8 @@ function pickPrey(state: DayState, wolf: Wolf): number {
   let best = -1
   let bestScore = Infinity
   for (const s of state.sheep) {
-    if (s.state !== 'out') continue
+    // v1: the ram is too big for a lone wolf: it goes for the ewes (a fair day hangs on the ram).
+    if (s.state !== 'out' || s.kind === 'ram') continue
     const score = Math.hypot(s.x - wolf.x, s.y - wolf.y) - 0.8 * Math.hypot(s.x - state.flock.x, s.y - state.flock.y) - 0.4 * Math.min(20, Math.hypot(s.x - state.shepherd.x, s.y - state.shepherd.y))
     if (score < bestScore) {
       bestScore = score

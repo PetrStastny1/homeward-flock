@@ -40,14 +40,16 @@ export type Buildings = Record<BuildingId, number>
 export const NO_BUILDINGS: Buildings = { shed: 0, pens: 0, kennel: 0, fences: 0, dairy: 0, bridge: 0 }
 
 /** Coins per fleece by shearing-shed tier. */
-export const SHED_PRICE = [4, 5, 6, 7.2] as const
+export const SHED_PRICE = [8, 10, 12, 14.5] as const
 /** Own flock the pens hold, and lambs born after each level won, by pens tier. */
 export const PEN_CAPACITY = [12, 16, 22, 30] as const
 export const PEN_LAMBS = [0, 1, 2, 3] as const
 /** A village sheep's fleece sells for this share. */
 export const VILLAGE_SHARE = 0.5
-export const CHEESE_PRICE = 12
-export const HERB_PRICE = 5
+export const CHEESE_PRICE = 20
+export const HERB_PRICE = 10
+/** Coins for every star won for the first time (replays pay the wool, not the stars again). */
+export const STAR_COINS = 30
 
 export function perksFor(b: Buildings): Perks {
   return {

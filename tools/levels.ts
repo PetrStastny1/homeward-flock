@@ -9,8 +9,9 @@
 //     can after every level: the buildings it has at each level are the "expected upgrades";
 //  3. careful bot with the expected upgrades: the third-star wool (60th percentile of the 2-star runs), the
 //     3-star share; naive bot: its goal share.
-// Usage: node tools/levels.ts [runs]   (LEVELS=3,5 to check some levels only, without writing)
-import { writeFileSync } from 'node:fs'
+// Usage: node tools/levels.ts [runs]   (LEVELS=3,5 to check some levels only, without writing; with MERGE=1 the
+// checked levels replace theirs in the current src/content/levels.json, the others are kept as they are)
+import { readFileSync, writeFileSync } from 'node:fs'
 import { chapterDrafts, levelFromDraft } from '../src/game/logic/campaign.ts'
 import type { DayResult } from '../src/game/logic/day.ts'
 import { goalMet } from '../src/game/logic/goals.ts'
@@ -21,8 +22,10 @@ import { Pool } from './pool.ts'
 
 const RUNS = Number(process.argv[2] ?? 10)
 const only = process.env.LEVELS ? process.env.LEVELS.split(',').map(Number) : null
+const merge = !!only && process.env.MERGE === '1'
+const FILE = new URL('../src/content/levels.json', import.meta.url)
 /** Teaching levels ask for less than a careful player gets: a newcomer meets it too. */
-const TARGET_SHARE = (n: number) => (n <= 3 ? 0.55 : n <= 10 ? 0.75 : 0.85)
+const TARGET_SHARE = (n: number) => (n === 1 ? 0.4 : n <= 3 ? 0.55 : n <= 10 ? 0.75 : 0.85)
 
 const pct = (xs: number[], p: number) => {
   const s = [...xs].sort((a, b) => a - b)
@@ -39,7 +42,8 @@ function gifts(n: number): Buildings {
 async function main(): Promise<void> {
   const pool = new Pool()
   const drafts = chapterDrafts()
-  const levels: LevelSpec[] = drafts.map((d, i) => levelFromDraft(i + 1, d))
+  const current: LevelSpec[] = merge ? (JSON.parse(readFileSync(FILE, 'utf8')) as { levels: LevelSpec[] }).levels : []
+  const levels: LevelSpec[] = drafts.map((d, i) => (merge && !only!.includes(i + 1) ? current[i] : levelFromDraft(i + 1, d)))
   const ids = only ?? levels.map((l) => l.id)
   const started = Date.now()
 
@@ -51,7 +55,7 @@ async function main(): Promise<void> {
       const k = TARGET_SHARE(id)
       switch (level.goal.type) {
         case 'wool':
-          level.goal = { type: 'wool', target: Math.max(3, Math.floor(pct(played.map((p) => p.wool), 0.2) * k)) }
+          level.goal = { type: 'wool', target: Math.max(2, Math.floor(pct(played.map((p) => p.wool), 0.2) * k)) }
           break
         case 'cheese':
           level.goal = { type: 'cheese', target: Math.max(1, Math.floor(pct(played.map((p) => p.cheese), 0.2) * k)) }
@@ -68,7 +72,7 @@ async function main(): Promise<void> {
   )
 
   // Pass 2: the expected salaš at each level, from a careful player's chapter.
-  const expected = only ? levels.map((l) => gifts(l.id)) : (await campaign(levels, 'careful', 1)).buildingsAt
+  const expected = only && !merge ? levels.map((l) => gifts(l.id)) : (await campaign(levels, 'careful', 1)).buildingsAt
 
   // Pass 3: stars with the expected upgrades, and the naive player.
   const checks = await Promise.all(
@@ -109,11 +113,11 @@ async function main(): Promise<void> {
     console.log(`${String(id).padStart(5)}  ${`${l.goal.type} ${l.goal.target}`.padEnd(12)} ${l.event.padEnd(8)} ${String(l.sheep).padStart(5)} ${String(l.wolfTimes.length).padStart(6)} | ${pc(c.bare)} ${pc(c.upgraded)} ${pc(c.three)} ${pc(c.naive)} | ${l.bonusWool} ${flags.join(', ')}`)
   }
   void checks
-  if (only) {
+  if (only && !merge) {
     console.log('\n(LEVELS set: nothing written)')
     return
   }
-  writeFileSync(new URL('../src/content/levels.json', import.meta.url), `${JSON.stringify({ generated: 'npm run levels — do not edit by hand', chapter: 1, runs: RUNS, levels }, null, 1)}\n`)
+  writeFileSync(FILE, `${JSON.stringify({ generated: 'npm run levels — do not edit by hand', chapter: 1, runs: RUNS, levels }, null, 1)}\n`)
   console.log(`\nwrote src/content/levels.json (${levels.length} levels, ${problems} flags) in ${((Date.now() - started) / 1000).toFixed(0)} s`)
 }
 

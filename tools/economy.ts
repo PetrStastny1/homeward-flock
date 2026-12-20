@@ -15,12 +15,14 @@ export interface CampaignLog {
   final: Progress2
 }
 
-/** Buys what it can, cheapest first; buildings before cosmetics. */
+/** Buys what it can, cheapest building first; a cosmetic only when no building tier is waiting for coins. */
 export function shop(p: Progress2, levels: readonly LevelSpec[]): { progress: Progress2; bought: string[] } {
   const bought: string[] = []
   for (;;) {
-    const buy = offers(p, levels)
-      .filter((o) => o.state === 'buy')
+    const all = offers(p, levels)
+    const saving = all.some((o) => o.kind === 'building' && o.state === 'poor')
+    const buy = all
+      .filter((o) => o.state === 'buy' && (o.kind === 'building' || !saving))
       .sort((a, b) => (a.kind === b.kind ? a.price - b.price : a.kind === 'building' ? -1 : 1))[0]
     if (!buy) break
     const next = buy.kind === 'building' ? buyBuilding(p, levels, buy.id) : buyCosmetic(p, levels, buy.id)

@@ -1,6 +1,6 @@
 import type { DayResult } from './day.ts'
 import type { LevelSpec, UnlockId } from './level.ts'
-import { BUILDINGS, CHEESE_PRICE, COSMETICS, HERB_PRICE, NO_BUILDINGS, PEN_CAPACITY, PEN_LAMBS, SHED_PRICE, VILLAGE_SHARE, rankOf, unlockTarget, type BuildingId, type Buildings, type CosmeticId } from './salas.ts'
+import { BUILDINGS, CHEESE_PRICE, COSMETICS, HERB_PRICE, NO_BUILDINGS, PEN_CAPACITY, PEN_LAMBS, SHED_PRICE, STAR_COINS, VILLAGE_SHARE, rankOf, unlockTarget, type BuildingId, type Buildings, type CosmeticId } from './salas.ts'
 
 /**
  * v1 progress (save v2): the best stars per level, the salaš, the shepherd's XP, the own flock, coins and the
@@ -108,6 +108,8 @@ export function takeGifts(p: Progress2, levels: readonly LevelSpec[]): Progress2
 }
 
 export interface Payout {
+  /** Coins for the stars won for the first time. */
+  stars: number
   wool: number
   cheese: number
   herbs: number
@@ -136,9 +138,10 @@ export function coinsFor(result: DayResult, b: Buildings): { wool: number; chees
 
 /** Banks a played level: coins, XP, best stars, lambs into the own flock, gifts. A lost level still pays the wool. */
 export function completeLevel(p: Progress2, levels: readonly LevelSpec[], level: LevelSpec, result: DayResult): { progress: Progress2; payout: Payout } {
-  const coins = coinsFor(result, p.buildings)
   const before = starsOf(p, level.id)
   const newStars = Math.max(0, result.stars - before)
+  const day = coinsFor(result, p.buildings)
+  const coins = { ...day, stars: newStars * STAR_COINS, total: day.total + newStars * STAR_COINS }
   const xp = 20 + newStars * 40 + Math.round(result.wool * 2) + result.cheese * 6 + result.lambsHome * 15 + result.herbs * 5 + result.bonks * 10
   const openBefore = unlocked(p, levels)
   const stars = [...p.stars]

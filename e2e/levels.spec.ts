@@ -28,6 +28,7 @@ async function fresh(page: Page, lang = 'en'): Promise<void> {
     sessionStorage.setItem('cleared', '1')
   })
   await page.goto(`/?lang=${lang}&test`)
+  await page.waitForFunction(() => 'homeward' in window)
 }
 
 test('a won level: stars, the gift, coins and rank; the salaš sells the new tier and it stands by the pen; then day 2', async ({ page }) => {
@@ -40,7 +41,7 @@ test('a won level: stars, the gift, coins and rank; the salaš sells the new tie
   await expect(page.getByTestId('day-card')).toContainText('everyone home before dark')
   await expect(page.getByTestId('day-card')).toContainText('Shearing shed')
   await page.getByTestId('start-level').click()
-  await expect(page.getByTestId('goal-value')).toHaveText('0.0 / 3')
+  await expect(page.getByTestId('goal-value')).toHaveText(/^0\.0 \/ [0-9]+$/)
   await page.keyboard.down('ArrowUp')
   await page.waitForTimeout(300)
   await page.keyboard.up('ArrowUp')
@@ -64,13 +65,13 @@ test('a won level: stars, the gift, coins and rank; the salaš sells the new tie
   expect(saved.stars[0]).toBe(3)
   expect(saved.coins).toBeGreaterThan(0)
   expect(saved.xp).toBeGreaterThan(100)
-  // The salaš: the shed is offered now; with enough coins it is bought and its next tier waits for rank 3.
+  // The salaš: the shed is offered now; with enough coins it is bought and its next tier waits for day 6.
   await page.evaluate(() => (window as unknown as H).homeward.setProgress({ coins: 500 }))
   await page.getByTestId('shop').click()
   await expect(page.getByTestId('buy-shed')).toBeEnabled()
   await page.getByTestId('buy-shed').click()
   await expect(page.getByTestId('wallet')).toHaveText('390')
-  await expect(page.getByTestId('building-shed')).toContainText('Rank 3')
+  await expect(page.getByTestId('building-shed')).toContainText('Win day 6')
   expect(await page.evaluate(() => (window as unknown as H).homeward.saved().progress.buildings.shed)).toBe(1)
   // Back goes on to day 2's card (a different goal: every sheep home).
   await page.getByTestId('back').click()

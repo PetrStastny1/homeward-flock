@@ -139,4 +139,24 @@ if (want('salas')) {
     await shot(`salas-${k}`)
   }
 }
+// 7. The dairy close up: the white hut with cheese wheels on the rack (tier 3), beside the pen.
+if (want('dairy')) {
+  await page.evaluate(() => {
+    const h = (window as unknown as H).homeward
+    h.setProgress({ coins: 900, xp: 4000, stars: Array.from({ length: 19 }, () => 3), buildings: { shed: 3, pens: 2, kennel: 2, fences: 1, dairy: 3, bridge: 1 } })
+    h.openSalas()
+    h.look({ x: 131, y: 247 })
+    h.zoom(0.34)
+  })
+  await step(70)
+  await page.evaluate(() => ((document.querySelector('#screen') as HTMLElement).style.visibility = 'hidden'))
+  await step(2)
+  await shot('dairy')
+  await page.evaluate(() => {
+    ;(document.querySelector('#screen') as HTMLElement).style.visibility = ''
+    const h = (window as unknown as H).homeward
+    h.look(null)
+    h.zoom(1)
+  })
+}
 await browser.close()

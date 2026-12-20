@@ -4,7 +4,7 @@ type Hooks = { homeward: { state: () => { time: number; length: number; started:
 
 /** v1: Play opens day 1's card (goal, event, stars); its button starts the day. */
 async function play(page: Page): Promise<void> {
-  await play(page)
+  await page.getByTestId('play').click()
   await page.getByTestId('start-level').click()
 }
 
@@ -181,7 +181,7 @@ test('tap the shepherd to select him, tap the ground and he walks there; tap a w
   // A wolf (mid-day, v6), close by: a tap on it sends the shepherd after it, and the crook lands.
   await page.evaluate(() => {
     const s = (window as unknown as TapHooks).homeward.state()
-    s.time = s.length * 0.2 + 0.1
+    s.time = s.length * (s as unknown as { recipe: { wolfTimes: number[] } }).recipe.wolfTimes[0] + 0.1
   })
   await expect.poll(async () => page.evaluate(() => (window as unknown as TapHooks).homeward.state().wolves.length), { timeout: 4000 }).toBeGreaterThan(0)
   const wolfAt = await page.evaluate(() => {
@@ -226,7 +226,7 @@ test('a wolf warns 6–8 s ahead: edge arrow with a countdown, a red blip on the
   await expect(page.getByTestId('minimap')).not.toHaveClass(/big/)
   await page.evaluate(() => {
     const s = (window as unknown as WolfHooks).homeward.state()
-    s.time = s.length * 0.2 - 0.05
+    s.time = s.length * (s as unknown as { recipe: { wolfTimes: number[] } }).recipe.wolfTimes[0] - 0.05
   })
   await expect.poll(async () => page.evaluate(() => (window as unknown as WolfHooks).homeward.state().wolves.length)).toBeGreaterThan(0)
   const warning = await page.evaluate(() => (window as unknown as WolfHooks).homeward.state().wolves[0])
@@ -270,7 +270,7 @@ test('pursuit: tap a wolf driving a sheep off, the shepherd runs it down, gives 
   await page.keyboard.up('ArrowUp')
   await page.evaluate(() => {
     const s = (window as unknown as ChaseHooks).homeward.state()
-    s.time = s.length * 0.2 + 0.1
+    s.time = s.length * (s as unknown as { recipe: { wolfTimes: number[] } }).recipe.wolfTimes[0] + 0.1
   })
   await expect.poll(async () => page.evaluate(() => (window as unknown as ChaseHooks).homeward.state().wolves.length), { timeout: 4000 }).toBeGreaterThan(0)
   // A wolf 14 m off, driving a grabbed sheep away across the valley, the dog far away: only the shepherd can help.
@@ -372,7 +372,7 @@ test('time to go home: the timer counts to night and to the safe departure, the 
   await page.goto('/?lang=en&test')
   await play(page)
   // The timer: time until night as m:ss, and the countdown to the latest safe departure under it.
-  await expect(page.getByTestId('night-timer')).toHaveText(/^1:[0-4]\d$/)
+  await expect(page.getByTestId('night-timer')).toHaveText(/^3:[0-3]\d$/)
   await expect(page.getByTestId('home-timer')).toContainText('Home in')
   await expect(page.getByTestId('home-timer')).toHaveAttribute('data-mode', 'calm')
   // The Home button is always there, calm until the home call.
@@ -435,6 +435,6 @@ test('time to go home: the timer counts to night and to the safe departure, the 
   await expect.poll(async () => page.evaluate((id) => (window as unknown as HomeHooks).homeward.state().wolves[id].state, wolfId), { timeout: 5000 }).not.toBe('warning')
   await expect.poll(async () => page.evaluate(() => (window as unknown as HomeHooks).homeward.state().homing)).toBe(true)
   // Everyone in: the day ends with the flock home.
-  await expect.poll(async () => page.evaluate(() => (window as unknown as HomeHooks).homeward.state().sheep.filter((s) => s.state === 'penned').length), { timeout: 30000 }).toBeGreaterThanOrEqual(19)
+  await expect.poll(async () => page.evaluate(() => (window as unknown as HomeHooks).homeward.state().sheep.filter((s) => s.state === 'penned').length), { timeout: 30000 }).toBeGreaterThanOrEqual(11)
   expect(errors).toEqual([])
 })

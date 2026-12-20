@@ -80,7 +80,7 @@ export function stepEvents(state: DayState, dt: number, events: DayEvent[]): voi
     }
   })
 
-  // The neighbour's cabbage: every sheep-second in it costs coins; once a second a cue over one of them.
+  // The neighbour's cabbage: every sheep-second in it costs coins; a cue over one of them every 1.5 sheep-seconds.
   const c = state.valley.cabbage
   if (c) {
     let inside = -1
@@ -91,9 +91,9 @@ export function stepEvents(state: DayState, dt: number, events: DayEvent[]): voi
         inside = s.id
       }
     }
-    const before = Math.floor(state.cabbage)
+    const before = Math.floor(state.cabbage / 1.5)
     state.cabbage += n * dt
-    if (n > 0 && Math.floor(state.cabbage) > before && Math.floor(state.time * 1.5) !== Math.floor((state.time - dt) * 1.5)) events.push({ type: 'cabbage', sheep: inside })
+    if (n > 0 && Math.floor(state.cabbage / 1.5) > before) events.push({ type: 'cabbage', sheep: inside })
   }
 }
 
