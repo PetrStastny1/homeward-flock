@@ -68,7 +68,36 @@ Checks and numbers for this pass are listed under "Look pass checks" below.
   GPU-less browser starts there: the software rasteriser is detected).
 - **Thumb bot, both schemes** (production build, 390×844, real touch input, careful level bot, earlier days won,
   nothing bought, stepped clock at 10 fps, quality rung 4 to keep the sandbox's software GL quick):
-  see the table below.
+
+  | Level | Joystick | Tap to move |
+  |---|---|---|
+  | 1 (wool 2) | 12/12 home, 7.8 wool, ★★★ | 12/12, 6.9 wool, ★★★ |
+  | 10 (fair, cheese) | 20/20, goal met, ★★ | 18/20 (2 left out at dusk), goal met, ★ |
+  | 20 (finale: ram, fog, 3 wolves) | 26/26, goal met, ★★★ | 26/26 home but the ram's fleece goal **missed** in both batch runs (1, 10, 20 in one page); run alone it was met, ★★ |
+
+  So the joystick passes all three; tap-to-move passes 1 and 10 but not reliably 20 with the new low camera
+  (v1 with the steep camera: ★★). Likely cause: from the low camera a tap at the edge of the playfield lands far
+  away, so the thumb bot's far taps overshoot; next step: tune the tap clamp or the tap-scheme camera (a steeper
+  tilt for "Ťukání") and re-run.
+
+### Art to generate (ChatGPT, Petr's rights), in order of gain
+
+1. **Salaš backdrop for the salaš sheet** (replaces the low-poly view above the sheet), 1080×1350, top half matters:
+   "Painted cozy game background, portrait, warm golden late-afternoon light: a Wallachian (Moravian Beskydy)
+   mountain sheep farm 'salaš' seen from a meadow slightly above: two log cabins with wooden shingle roofs and a
+   smoking stone chimney, a wooden fenced pen with fluffy cream sheep with black faces, a small dog kennel with a
+   black-and-white border collie lying in front, wooden barrels, round cheese wheels on a rack, wildflowers
+   (purple lupins, white daisies, yellow buttercups), spruce forest and soft hazy mountains behind. Stylised 3D
+   casual mobile-game look, soft shadows, saturated greens, no text, no UI, no people."
+2. **Title / attract background**, 1080×1920: "Same style and light: a shepherd from behind in a black wide-brim hat
+   with an orange band and a feather, red vest, white embroidered shirt, brown trousers, carved wooden staff,
+   standing among fluffy cream sheep on a flower meadow, a log cabin with chimney smoke and mountains far ahead,
+   empty sky in the top third for the logo, no text."
+3. **Building icons** (512×512 each, transparent background, same style, one object, three-quarter view): shearing
+   shed with red-handled shears, wooden pen fence, dog kennel with a border collie, cheese dairy with cheese wheels,
+   wooden footbridge, and the shepherd's hats (black, straw, green) and vests (red, blue, ochre).
+4. **Wool texture** (1024×1024 seamless, cream curly sheep's wool close-up, soft light, no shadows baked) for the
+   fleece material.
 - **Frame cost** (`tools/capture/look-perf.ts`, level 20 with 26 sheep and three wolves out, 390×844 at DPR 2,
   software GL so only the CPU side and the counts mean anything): rung 0 game JS ≈ 4.5 ms/frame, 165 draw calls
   (shadow pass included), ≈ 1.8 M triangles; rung 2 (no shadow map) ≈ 75 calls, 1.3 M triangles; rung 4 ≈ 3.7 ms,
