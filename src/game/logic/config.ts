@@ -41,6 +41,8 @@ export const SHEPHERD_SPEED = 6
 export const SHEPHERD_ACCEL = 18
 /** Within this of a wolf the shepherd gives it the crook (it runs for the forest). */
 export const SHEPHERD_SCARE = 3.4
+/** Speed factor when the shepherd sprints at a wolf the player tapped (v4: was 1.25). */
+export const SHEPHERD_SPRINT = 1.6
 
 export const SHEEP_RADIUS = 0.7
 export const SHEEP_WALK = 4.6
@@ -58,10 +60,13 @@ export const GRAZE_MIN = 0.1
 export const WOOL_RATE = 0.045
 /** Grass eaten per second by one sheep from its tile. */
 export const EAT_RATE = 0.09
+/** Grass grows back this much per second (a fully eaten tile is lush again after about 100 s; half-eaten in 50 s). */
+export const GRASS_REGROW = 0.01
 export const DOG_FEAR = 6.5
 export const WOLF_FEAR = 10
 
-export const DOG_SPEED = 10
+/** v4: faster, so the dog gets to a wolf before it reaches the flock. */
+export const DOG_SPEED = 11
 export const DOG_HEEL_SPEED = 7
 /** A sheep this much farther from the flock centre than the flock's own spread is a stray. */
 export const STRAY_EXTRA = 7
@@ -73,8 +78,16 @@ export const DOG_COMMAND_SECONDS = 3.5
 export const WHISTLE_SECONDS = 3
 export const WHISTLE_COOLDOWN = 9
 
-export const WOLF_WARNING = 3.5
-export const WOLF_SPEED = 8.5
+/**
+ * v4: the heads-up before a wolf leaves the forest edge (howl, minimap blip, edge arrow with a countdown ring).
+ * Petr saw wolves at the edge but could not get there in time with 3.5 s.
+ */
+export const WOLF_WARNING = 7
+/** A wolf trots in at this pace while it is still far from its prey (v4: slower approach)… */
+export const WOLF_APPROACH_SPEED = 5
+/** …and runs at this pace inside this distance. */
+export const WOLF_SPEED = 7.5
+export const WOLF_CLOSE = 14
 /** Within this of its prey the wolf lunges. */
 export const WOLF_LUNGE = 6
 export const WOLF_LUNGE_SPEED = 10

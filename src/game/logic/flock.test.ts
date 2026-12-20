@@ -103,7 +103,7 @@ test('wolves show at the forest edge for the warning before they move', () => {
   run(state, WOLF_WARNING - 0.3)
   assert.equal(wolf.state, 'warning')
   assert.deepEqual({ x: wolf.x, y: wolf.y }, at)
-  assert.ok(WOLF_WARNING >= 3 && WOLF_WARNING <= 4)
+  assert.ok(WOLF_WARNING >= 6 && WOLF_WARNING <= 8)
 })
 
 test('the dog scares a stalking wolf off; nothing is hurt', () => {

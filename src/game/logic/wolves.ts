@@ -1,4 +1,4 @@
-import { DOG_SCARE, DUSK_AT, WOODS, PRIZE_WOLF_AT, HERD_SECONDS, HOME_MEADOW_RADIUS, PEN, RESCUE_REACH, SHEPHERD_SCARE, WOLF_CATCH, WOLF_FLEE_SPEED, WOLF_LUNGE, WOLF_LUNGE_SPEED, WOLF_REST, WOLF_SPEED, WOLF_STAGGER, WOLF_WARNING } from './config.ts'
+import { DOG_SCARE, DUSK_AT, WOODS, PRIZE_WOLF_AT, HERD_SECONDS, HOME_MEADOW_RADIUS, PEN, RESCUE_REACH, SHEPHERD_SCARE, WOLF_CATCH, WOLF_FLEE_SPEED, WOLF_LUNGE, WOLF_LUNGE_SPEED, WOLF_REST, WOLF_SPEED, WOLF_STAGGER, WOLF_WARNING, WOLF_APPROACH_SPEED, WOLF_CLOSE } from './config.ts'
 import type { DayEvent, DayState, Wolf } from './day.ts'
 import { boltSheep } from './flock.ts'
 import type { Vec } from './vec.ts'
@@ -84,7 +84,8 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
         const lunge = gap < WOLF_LUNGE
         // Aim where the sheep will be, so a walking flock can be cut off, not just followed.
         const lead = Math.min(2.5, gap / WOLF_SPEED)
-        moveWolf(wolf, prey.x + prey.vx * lead, prey.y + prey.vy * lead, lunge ? WOLF_LUNGE_SPEED : WOLF_SPEED, dt)
+        // It trots in while far off (time for the player and the dog), then runs, then lunges.
+        moveWolf(wolf, prey.x + prey.vx * lead, prey.y + prey.vy * lead, lunge ? WOLF_LUNGE_SPEED : gap > WOLF_CLOSE ? WOLF_APPROACH_SPEED : WOLF_SPEED, dt)
         const shepherd = Math.hypot(wolf.x - state.shepherd.x, wolf.y - state.shepherd.y)
         const homeMeadow = fenced && Math.hypot(wolf.x - gateX, wolf.y - state.valley.gate.y) < HOME_MEADOW_RADIUS
         if (shepherd < SHEPHERD_SCARE) bonk(state, wolf, events)
@@ -163,6 +164,17 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
         break
     }
   }
+}
+
+/**
+ * Seconds until this wolf reaches the flock, if nobody stops it: what is left of the warning plus the trot and
+ * the run in. Infinity for a wolf that is not coming. Drives the countdown ring on the HUD's wolf arrow.
+ */
+export function wolfEta(state: DayState, wolf: Wolf): number {
+  if (wolf.state !== 'warning' && wolf.state !== 'stalking') return Infinity
+  const gap = Math.max(0, Math.hypot(wolf.x - state.flock.x, wolf.y - state.flock.y) - state.flock.spread)
+  const run = Math.max(0, gap - WOLF_CLOSE) / WOLF_APPROACH_SPEED + Math.min(gap, WOLF_CLOSE) / WOLF_SPEED
+  return (wolf.state === 'warning' ? Math.max(0, wolf.timer) : 0) + run
 }
 
 /** The crook lands: the shepherd swings, the wolf yelps, is knocked back and runs for the forest. */

@@ -1,0 +1,36 @@
+import { recipeForDay } from './config.ts'
+import type { DayState } from './day.ts'
+import { seeded } from './rng.ts'
+import { createValley } from './valley.ts'
+
+/**
+ * A day in progress as plain JSON, so quitting mid-day and coming back resumes it exactly. The valley is rebuilt
+ * from the seed; only what changes during the day is kept (bodies, clocks, eaten grass, the random position).
+ */
+export interface DaySnapshot {
+  version: 1
+  day: number
+  seed: number
+  rand: number
+  /** Grass left per tile, in thousandths. */
+  grass: number[]
+  state: Omit<DayState, 'valley' | 'recipe' | 'rand' | 'result'>
+}
+
+export function snapshotDay(state: DayState): DaySnapshot | null {
+  if (state.result) return null
+  const { valley, recipe: _recipe, rand, result: _result, ...rest } = state
+  return { version: 1, day: state.day, seed: state.seed, rand: rand.state, grass: Array.from(valley.grass, (g) => Math.round(g * 1000)), state: structuredClone(rest) }
+}
+
+/** Null when the snapshot does not fit this build (another shape or grid): the day then starts from morning. */
+export function restoreDay(snapshot: DaySnapshot): DayState | null {
+  if (snapshot?.version !== 1 || !snapshot.state || !Array.isArray(snapshot.grass)) return null
+  const recipe = recipeForDay(snapshot.day)
+  const valley = createValley(recipe, snapshot.seed, snapshot.state.upgrades.includes('fence'))
+  if (snapshot.grass.length !== valley.grass.length) return null
+  snapshot.grass.forEach((g, i) => (valley.grass[i] = g / 1000))
+  const rand = seeded(0)
+  rand.state = snapshot.rand >>> 0
+  return { ...structuredClone(snapshot.state), recipe, valley, rand, result: null }
+}

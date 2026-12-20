@@ -1,7 +1,7 @@
-import { DAY_SECONDS, DUSK_AT, GOLDEN_AT, NIGHT_GRACE, NIGHT_HOME_RADIUS, PEN, SHEPHERD_ACCEL, SHEPHERD_SPEED, STEP, WHISTLE_COOLDOWN, WHISTLE_SECONDS, recipeForDay, type DayRecipe, type UpgradeId } from './config.ts'
+import { DAY_SECONDS, DUSK_AT, GOLDEN_AT, GRASS_REGROW, NIGHT_GRACE, NIGHT_HOME_RADIUS, PEN, SHEPHERD_ACCEL, SHEPHERD_SPEED, SHEPHERD_SPRINT, STEP, WHISTLE_COOLDOWN, WHISTLE_SECONDS, recipeForDay, type DayRecipe, type UpgradeId } from './config.ts'
 import { stepDogs } from './dog.ts'
 import { flockCentre, stepSheep } from './flock.ts'
-import { seeded } from './rng.ts'
+import { seeded, type Rng } from './rng.ts'
 import { findPath } from './path.ts'
 import { createValley, pushOut, type Valley } from './valley.ts'
 import type { Vec } from './vec.ts'
@@ -138,7 +138,7 @@ export interface DayState {
   whistle: { active: number; cooldown: number }
   /** Cached each step: robust flock centre and spread of the sheep out on the pasture. */
   flock: { x: number; y: number; spread: number; out: number }
-  rand: () => number
+  rand: Rng
   result: DayResult | null
   /** Seconds since every sheep was home or gone; the day ends shortly after. */
   homeFor: number
@@ -277,6 +277,7 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
   }
 
   state.flock = flockCentre(state)
+  regrow(state)
   stepSheep(state, dt, events)
   stepDogs(state, dt, events)
   stepWolves(state, dt, events)
@@ -297,8 +298,19 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
   if (state.homeFor >= 1.2 || state.time >= state.length + NIGHT_GRACE) finishDay(state, events)
 }
 
-/** Speed factor when the shepherd runs at a wolf he was sent after. */
-const CHASE_RUN = 1.25
+/** Steps between grass regrowth passes (twice a second is plenty, and keeps the loop cheap). */
+const REGROW_EVERY = 30
+
+/** Grazed tiles slowly grow back, so a meadow left alone for a while is worth coming back to. */
+function regrow(state: DayState): void {
+  if (Math.round(state.time / STEP) % REGROW_EVERY !== 0) return
+  const grass = state.valley.grass
+  const add = GRASS_REGROW * STEP * REGROW_EVERY
+  for (let i = 0; i < grass.length; i++) if (grass[i] < 1) grass[i] = Math.min(1, grass[i] + add)
+}
+
+/** Speed factor when the shepherd runs at a wolf he was sent after: a sprint. */
+const CHASE_RUN = SHEPHERD_SPRINT
 /** Distance at which a tapped destination counts as reached. */
 const ARRIVE = 0.4
 

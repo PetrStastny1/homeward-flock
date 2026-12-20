@@ -3,10 +3,10 @@ import type { DayEvent, DayState, Dog } from './day.ts'
 import { pushOut } from './valley.ts'
 
 const DOG_ACCEL = 30
-/** A stalking wolf this close to the flock centre is the dog's business before any stray. */
-const WOLF_WATCH = 14
-/** Seconds before the dog notices a sheep being herded off. */
-const DOG_NOTICE = 3
+/** A stalking wolf this close to the flock centre is the dog's business before any stray (v4: 20 m, was 14). */
+const WOLF_WATCH = 20
+/** Seconds before the dog notices a sheep being herded off (v4: 2 s, was 3). */
+const DOG_NOTICE = 2
 
 /**
  * The dog helps on its own, so a day plays with one thumb: it chases off stalking wolves, otherwise it runs
