@@ -20,6 +20,8 @@ import {
   WOLF_FEAR,
   WOOL_CAP,
   WOOL_CAP_PRIZE,
+  SHEEP_TRAIL,
+  SHEEP_YIELD,
 } from './config.ts'
 import type { DayEvent, DayState, Sheep } from './day.ts'
 import { KIND, grassAt, pushOut, streamAt, tileIndex } from './valley.ts'
@@ -115,6 +117,12 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
   const anyPenned = sheep.some((o) => o.state === 'penned')
   const leader = sheep.find((o) => o.kind === 'leader' && o.state === 'out')
   const shepherdSide = (shepherdHome ? gateY : shepherd.y) < streamAt(shepherdHome ? gateX : shepherd.x)
+  // Walking, he is followed from a few metres behind; standing, the flock comes up to him as before.
+  const walkSpeed = Math.hypot(shepherd.vx, shepherd.vy)
+  const walkX = walkSpeed > 0.8 ? shepherd.vx / walkSpeed : 0
+  const walkY = walkSpeed > 0.8 ? shepherd.vy / walkSpeed : 0
+  // In fog or on a regroup (whistle, Home, a long walk) they stay closer behind, so nobody is lost.
+  const trail = Math.min(1, walkSpeed / 3) * SHEEP_TRAIL * (regroup || state.fog > 0.3 ? 0.4 : 1)
   for (const s of sheep) {
     if (s.state === 'gone') continue
     if (s.state === 'bolting') {
@@ -205,8 +213,8 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
     }
 
     // The shepherd: home, or the gate when he is inside the pen (the fence is in the way).
-    let inviteX = shepherdHome ? gateX : shepherd.x
-    let inviteY = shepherdHome ? gateY + 2 : shepherd.y
+    let inviteX = shepherdHome ? gateX : shepherd.x - walkX * trail
+    let inviteY = shepherdHome ? gateY + 2 : shepherd.y - walkY * trail
     // v1: the stream between a sheep and him: it makes for the nearest bridge instead of standing at the bank.
     const sheepSide = s.y < streamAt(s.x)
     if (sheepSide !== shepherdSide && valley.bridges.length) {
@@ -313,6 +321,24 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
     if ((s.wentOut || homing) && toGate < 14 && (shepherdHome || anyPenned)) {
       wantX += ((gateX - s.x) / toGate) * 3
       wantY += ((gateY + 3 - s.y) / toGate) * 3
+    }
+    // Out of his way: a sheep close to him keeps its distance, and one ahead of him while he walks steps aside.
+    if (!shepherdHome && minding) {
+      const ax = s.x - shepherd.x
+      const ay = s.y - shepherd.y
+      const ad = Math.hypot(ax, ay)
+      if (ad < SHEEP_PERSONAL && ad > 1e-6 && graze) {
+        wantX += (ax / ad) * 1.6
+        wantY += (ay / ad) * 1.6
+      }
+      const ahead = ax * walkX + ay * walkY
+      if (walkSpeed > 0.8 && ahead > 0 && ad < SHEEP_YIELD) {
+        // Side-step perpendicular to his walk, to whichever side the sheep already is.
+        const side = ax * -walkY + ay * walkX >= 0 ? 1 : -1
+        const k = (1 - ad / SHEEP_YIELD) * 4
+        wantX += -walkY * side * k + walkX * k * 0.3
+        wantY += walkX * side * k + walkY * k * 0.3
+      }
     }
     wantX += sepX * 6 + fleeX
     wantY += sepY * 6 + fleeY

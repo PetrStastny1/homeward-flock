@@ -46,11 +46,17 @@ test('sheep grow wool on good grass and eat it down', () => {
     s.y = meadow.y + (Math.floor(s.id / 5) - 2) * 2
     s.wentOut = true
   }
-  const before = grassAt(state.valley, meadow.x, meadow.y)
+  // The meadow round him, not the spot under his feet: the sheep keep a step away from the shepherd.
+  const meadowGrass = () => {
+    let sum = 0
+    for (let dx = -8; dx <= 8; dx += 2) for (let dy = -8; dy <= 8; dy += 2) sum += grassAt(state.valley, meadow.x + dx, meadow.y + dy)
+    return sum
+  }
+  const before = meadowGrass()
   run(state, 15)
   const wool = state.sheep.reduce((a, s) => a + s.wool, 0) / state.sheep.length
   assert.ok(wool > 0.25, `mean wool ${wool}`)
-  assert.ok(grassAt(state.valley, meadow.x, meadow.y) < before)
+  assert.ok(meadowGrass() < before)
 })
 
 test('the flock spreads for grass but keeps apart and does not collapse into a line', () => {

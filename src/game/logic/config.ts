@@ -84,8 +84,12 @@ export const SHEEP_WALK = 4.6
 export const SHEEP_FLEE = 7
 export const SHEEP_ACCEL = 5
 /** Sheep keep at least this far from the shepherd and come to him when farther. */
-export const SHEEP_PERSONAL = 2.6
+export const SHEEP_PERSONAL = 3.2
 export const SHEEP_FOLLOW_FROM = 4.5
+/** Petr: the flock walks a little behind him, not round his legs: the point they follow trails him by this much. */
+export const SHEEP_TRAIL = 5
+/** Sheep this close in front of him step aside out of his way while he walks. */
+export const SHEEP_YIELD = 5
 /** Beyond this from the shepherd a sheep stops grazing and hurries after him: nobody gets stuck. */
 export const SHEEP_LEASH = 15
 export const STRAGGLER_LEASH = 24
