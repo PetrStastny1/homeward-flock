@@ -171,7 +171,10 @@ export class IdleHud {
       this.shownSheep = sheep
       this.sheepValue.textContent = `${sheep}`
     }
-    // Ring labels: what it buys and the coins still to pay.
+    // Ring labels: what it buys and the coins still to pay. Only the near ones and the quest's ring carry a name;
+    // far affordable rings show a small coin chip, far rings he cannot pay yet are hidden (a calm field).
+    const quest = currentQuest(state)
+    const sh = state.day.shepherd
     for (const o of state.offers) {
       let tag = this.tags.get(o.id)
       if (!tag) {
@@ -193,9 +196,23 @@ export class IdleHud {
         continue
       }
       const left = Math.ceil(o.prices[o.level] - o.paid)
+      const afford = state.coins >= left
+      const near = Math.hypot(o.at.x - sh.x, o.at.y - sh.y) < 13 || o.paid > 0 || (quest?.kind === 'buy' && quest.offer === o.id)
+      if (!near && !afford) {
+        tag.node.hidden = true
+        continue
+      }
+      tag.node.hidden = false
       const priceText = `${left}`
       if (tag.price.textContent !== priceText) tag.price.textContent = priceText
-      tag.node.classList.toggle('afford', state.coins >= left)
+      tag.node.classList.toggle('compact', !near)
+      // One bump when it becomes affordable, never a constant pulse.
+      if (afford && !tag.node.classList.contains('afford')) {
+        tag.node.classList.remove('bumped')
+        void tag.node.offsetWidth
+        tag.node.classList.add('bumped')
+      }
+      tag.node.classList.toggle('afford', afford)
       this.place(tag.node, view.toScreen(o.at.x, o.at.y, width, height, 0.4), width, height)
     }
     // Pad badges: what goes in, what comes out, where to sell, where the coins are.
@@ -316,7 +333,8 @@ export class IdleHud {
       const cx = Math.min(width - pad, Math.max(pad, x))
       const cy = Math.min(height - pad, Math.max(top, y))
       m.style.left = `${cx}px`
-      m.style.top = `${inside ? cy - 70 : cy}px`
+      m.style.top = `${inside ? cy - 52 : cy}px`
+      m.classList.toggle('near', inside)
       const pointer = m.querySelector<HTMLElement>('.pointer')!
       pointer.hidden = inside
       if (!inside) pointer.style.transform = `rotate(${Math.atan2(y - cy, x - cx) + Math.PI / 2}rad)`

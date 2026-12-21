@@ -419,7 +419,12 @@ h2 { font-size: var(--text-xl); color: var(--ink-display); }
 .idle-tag .icon { width: 26px; height: 26px; }
 .idle-tag-price { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; padding: 0 7px; border-radius: 999px; background: var(--stone); color: #fff; }
 .idle-tag-price::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--gold); box-shadow: inset 0 0 0 2px var(--gold-dark); }
-.idle-tag.afford { opacity: 1; color: var(--ink); animation: bump 900ms var(--spring) infinite alternate; }
+.idle-tag.afford { opacity: 1; color: var(--ink); }
+.idle-tag.bumped { animation: bump 450ms var(--spring) 2 alternate; }
+.idle-tag.compact { padding: 2px 3px; gap: 0; opacity: 0.9; scale: 0.82; }
+.idle-tag.compact .idle-tag-name { display: none; }
+.idle-tag.compact .idle-tag-price { margin-left: 2px; }
+.marker.wolf.near { scale: 0.62; }
 .idle-tag.afford .idle-tag-price { background: var(--gold-dark); }
 .idle-pad { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 2px; margin: -22px 0 0 0; translate: -50% -50%; padding: 2px; border-radius: 999px; background: rgba(251, 244, 227, 0.86); box-shadow: var(--card-edge); font-weight: var(--weight-display); font-size: var(--text-s); color: var(--ink); }
 .idle-pad .icon { width: 30px; height: 30px; }
@@ -440,7 +445,7 @@ h2 { font-size: var(--text-xl); color: var(--ink-display); }
 .idle-end-stats { display: flex; gap: var(--space-4); font-weight: var(--weight-display); font-size: var(--text-l); }
 .idle-end-stats span { display: inline-flex; align-items: center; gap: 4px; }
 .idle-end-stats .icon { width: 34px; height: 34px; }
-@media (prefers-reduced-motion: reduce) { .idle-float, .idle-tag.afford { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .idle-float, .idle-tag.bumped { animation: none; } }
 .idle-left { display: grid; gap: 6px; justify-items: start; min-width: 0; max-width: calc(100vw - 96px); }
 .idle-quest { display: flex; align-items: center; gap: 6px; padding: 5px 10px 5px 5px; border-radius: var(--radius); background: linear-gradient(180deg, var(--linen-hi), var(--linen)); box-shadow: var(--card-edge), var(--lip), 0 6px 14px rgba(40, 30, 20, 0.16); max-width: 300px; pointer-events: none; }
 .idle-quest > .icon { width: 34px; height: 34px; flex: none; }
