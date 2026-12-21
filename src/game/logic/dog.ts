@@ -1,4 +1,4 @@
-import { DOG_HEEL_SPEED, DOG_SCARE, DOG_SPEED, STRAY_EXTRA } from './config.ts'
+import { DOG_HEEL_SPEED, DOG_SCARE, DOG_SPEED, STRAY_EXTRA, WHISTLE_SECONDS } from './config.ts'
 import type { DayEvent, DayState, Dog } from './day.ts'
 import { pushOut } from './valley.ts'
 
@@ -24,6 +24,10 @@ export function stepDogs(state: DayState, dt: number, events: DayEvent[]): void 
   const claimed = new Set<number>()
   const claimedWolves = new Set<number>()
 
+  if (state.herd) {
+    state.dogs.forEach((dog, index) => herdDog(state, dog, index, dt, events))
+    return
+  }
   state.dogs.forEach((dog, index) => {
     dog.barkCooldown = Math.max(0, dog.barkCooldown - dt)
     let goalX = dog.x
@@ -141,6 +145,113 @@ export function stepDogs(state: DayState, dt: number, events: DayEvent[]): void 
     moveDog(state, dog, flock.x + Math.cos(angle) * radius, flock.y + Math.sin(angle) * radius, DOG_HEEL_SPEED, dt)
   })
 }
+
+/** Seconds a whistled dog keeps after a stray before it comes back to heel. */
+const HERD_FETCH_SECONDS = 7
+
+/**
+ * Herding: the dog is the player's second pair of legs, not an autopilot. It trots at the shepherd's side (its
+ * push widens his), and the whistle sends it: at the nearest wolf that is after the sheep (it stays on it till
+ * the wolf runs), else round the farthest stray to bring it back to the flock.
+ */
+function herdDog(state: DayState, dog: Dog, index: number, dt: number, events: DayEvent[]): void {
+  dog.barkCooldown = Math.max(0, dog.barkCooldown - dt)
+  const { flock, shepherd } = state
+  const whistled = state.whistle.active > 0 && state.whistle.active > WHISTLE_FRESH
+  if (whistled && dog.job !== 'wolf') {
+    // Fresh whistle: a wolf after the sheep first, else the farthest stray.
+    let wolfId = -1
+    let best = Infinity
+    for (const w of state.wolves) {
+      if (w.state !== 'stalking' && w.state !== 'herding') continue
+      const d = Math.hypot(w.x - dog.x, w.y - dog.y)
+      if (d < best) {
+        best = d
+        wolfId = w.id
+      }
+    }
+    if (wolfId >= 0) {
+      dog.job = 'wolf'
+      dog.target = wolfId
+    } else if (dog.job !== 'fetch') {
+      let stray = -1
+      let far = flock.spread + 5
+      for (const s of state.sheep) {
+        if (s.state !== 'out') continue
+        const d = Math.hypot(s.x - flock.x, s.y - flock.y)
+        if (d > far) {
+          far = d
+          stray = s.id
+        }
+      }
+      if (stray >= 0) {
+        dog.job = 'fetch'
+        dog.target = stray
+        dog.commandUntil = state.time + HERD_FETCH_SECONDS
+      }
+    }
+  }
+  if (dog.job === 'wolf') {
+    const wolf = state.wolves.find((w) => w.id === dog.target)
+    if (wolf && (wolf.state === 'stalking' || wolf.state === 'herding' || wolf.state === 'warning')) {
+      moveDog(state, dog, wolf.x, wolf.y, DOG_SPEED, dt)
+      if (Math.hypot(wolf.x - dog.x, wolf.y - dog.y) < DOG_SCARE && wolf.state === 'herding') {
+        const prey = state.sheep[wolf.target]
+        if (prey && prey.state === 'bolting') {
+          prey.state = 'out'
+          prey.bolt = null
+          events.push({ type: 'rescued', sheep: prey.id })
+        }
+        wolf.state = 'fleeing'
+        events.push({ type: 'wolfScared', wolf: wolf.id })
+      }
+      scareWolves(state, dog, index, events)
+      return
+    }
+    dog.job = 'heel'
+    dog.target = -1
+  }
+  if (dog.job === 'fetch') {
+    const s = state.sheep[dog.target]
+    const away = s ? Math.hypot(s.x - flock.x, s.y - flock.y) : 0
+    if (s && s.state === 'out' && state.time < dog.commandUntil && away > flock.spread + 3) {
+      const ox = (s.x - flock.x) / Math.max(1e-3, away)
+      const oy = (s.y - flock.y) / Math.max(1e-3, away)
+      const sideX = dog.x - s.x
+      const sideY = dog.y - s.y
+      const behind = sideX * ox + sideY * oy
+      const dogDist = Math.hypot(sideX, sideY)
+      let gx = s.x + ox * 4.5
+      let gy = s.y + oy * 4.5
+      if (behind < 2 && dogDist < 9) {
+        const turn = ox * sideY - oy * sideX >= 0 ? 1 : -1
+        gx = s.x - oy * turn * 7 + ox * 3
+        gy = s.y + ox * turn * 7 + oy * 3
+      } else if (behind >= 2 && dogDist < 6.5) {
+        gx = s.x - ox * 2
+        gy = s.y - oy * 2
+      }
+      moveDog(state, dog, gx, gy, behind >= 2 && dogDist < 6.5 ? DOG_HEEL_SPEED : DOG_SPEED, dt)
+      if (dog.barkCooldown === 0 && dogDist < 7) {
+        dog.barkCooldown = 2.5
+        events.push({ type: 'bark', dog: index })
+      }
+      return
+    }
+    dog.job = 'heel'
+    dog.target = -1
+  }
+  // Heel: a few metres to the shepherd's side, a little behind; a second dog takes the other side.
+  const h = Math.hypot(shepherd.vx, shepherd.vy) > 0.5 ? Math.atan2(shepherd.vy, shepherd.vx) : shepherd.heading
+  const side = index % 2 ? -1 : 1
+  const gx = shepherd.x + Math.cos(h + side * 1.9) * 3.2
+  const gy = shepherd.y + Math.sin(h + side * 1.9) * 3.2
+  moveDog(state, dog, gx, gy, Math.hypot(gx - dog.x, gy - dog.y) > 6 ? DOG_SPEED : DOG_HEEL_SPEED, dt)
+  scareWolves(state, dog, index, events)
+}
+
+/** A whistle counts as fresh for its first moments (the dog takes its order then, not again every frame). */
+const WHISTLE_FRESH = WHISTLE_SECONDS - 0.2
 
 function scareWolves(state: DayState, dog: Dog, index: number, events: DayEvent[]): void {
   for (const wolf of state.wolves) {

@@ -30,7 +30,7 @@ function button(label: string, iconName: IconName | null, className: string, onC
   return b
 }
 
-export const GOAL_ICON: Record<GoalType, IconName> = { wool: 'wool', home: 'pen', lambs: 'lamb', fog: 'fog', ram: 'ram', cheese: 'cheese', herbs: 'herb' }
+export const GOAL_ICON: Record<GoalType, IconName> = { wool: 'wool', home: 'pen', lambs: 'lamb', fog: 'fog', ram: 'ram', cheese: 'cheese', herbs: 'herb', herd: 'pen' }
 const EVENT_ICON: Record<string, IconName> = { fog: 'fog', lamb: 'lamb', cabbage: 'cabbage' }
 const COSMETIC_ICON: Record<CosmeticId, IconName> = { hatBlack: 'hat', hatStraw: 'hat', hatGreen: 'hat', cloakBlue: 'hat', cloakOchre: 'hat', bellGold: 'bell' }
 const COSMETIC_TINT: Record<CosmeticId, string> = { hatBlack: '#2a2420', hatStraw: '#e0c070', hatGreen: '#3f7a2d', cloakBlue: '#3c6fb0', cloakOchre: '#d08a2a', bellGold: '#f2b62c' }
@@ -311,7 +311,8 @@ export function dayCard(level: LevelSpec, p: Progress2, start: () => void, map: 
   const wolves = el('span', 'fact')
   wolves.setAttribute('aria-label', `${t('wolves')}: ${level.wolfTimes.length}`)
   for (let i = 0; i < level.wolfTimes.length; i++) wolves.append(icon('wolfHead'))
-  facts.append(flock, wolves)
+  facts.append(flock)
+  if (level.wolfTimes.length) facts.append(wolves)
   if (level.event !== 'none') {
     const ev = el('span', 'fact event')
     ev.dataset.testid = 'card-event'
@@ -327,8 +328,13 @@ export function dayCard(level: LevelSpec, p: Progress2, start: () => void, map: 
     rules.append(li)
   }
   rule(1, t('starGoal'))
-  rule(2, t('starHome'))
-  rule(3, t('starBonus', { n: level.bonusWool }))
+  if (level.herd) {
+    rule(2, t('starHerdLost'))
+    rule(3, t('starHerdPar', { n: level.herd.par }))
+  } else {
+    rule(2, t('starHome'))
+    rule(3, t('starBonus', { n: level.bonusWool }))
+  }
   panel.append(rules)
   const best = starsOf(p, level.id)
   if (best) {
@@ -589,6 +595,8 @@ function goalReached(level: LevelSpec, r: DayResult): string {
       return `${r.cheese} / ${level.goal.target}`
     case 'herbs':
       return `${r.herbs} / ${level.goal.target}`
+    case 'herd':
+      return `${r.home} / ${r.total}`
   }
 }
 

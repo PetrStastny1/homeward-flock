@@ -84,6 +84,15 @@ export const SHEEP_WALK = 4.6
 export const SHEEP_FLEE = 7
 export const SHEEP_ACCEL = 5
 /** Sheep keep at least this far from the shepherd and come to him when farther. */
+/**
+ * Herding (Dec 2026, Petr: "postavit to na nahánění"): on a herding level the sheep do not follow the shepherd,
+ * they move away from him. Within HERD_PRESSURE metres he pushes them (harder the closer he is), the dog within
+ * DOG_FEAR; calm, they graze and drift back together. Driven sheep walk at HERD_DRIVE, under his pace.
+ */
+export const HERD_PRESSURE = 10
+export const HERD_DRIVE = 4.4
+/** How strongly a calm sheep drifts back to the sheep round it (a driven group stays one group). */
+export const HERD_COHESION = 0.35
 export const SHEEP_PERSONAL = 3.2
 export const SHEEP_FOLLOW_FROM = 4.5
 /** Petr: the flock walks a little behind him, not round his legs: the point they follow trails him by this much. */

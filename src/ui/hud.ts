@@ -520,7 +520,7 @@ export class Hud {
     const late = homeward(state)
     const calling = state.home.called && state.flock.out > 0
     this.homeMarker.classList.toggle('call', calling && late !== 'late')
-    if (f >= GOLDEN_AT || late !== 'ok' || calling) {
+    if (state.herd || f >= GOLDEN_AT || late !== 'ok' || calling) {
       const gateX = (state.valley.gate.x0 + state.valley.gate.x1) / 2
       this.place(this.homeMarker, pasture.toScreen(gateX, state.valley.gate.y, width, height, 3), width, height, false)
       this.homeMarker.classList.toggle('late', late === 'late')
@@ -537,11 +537,11 @@ export class Hud {
       this.goalType = level.goal.type
       this.goalIcon.replaceChildren(icon(GOAL_ICON[level.goal.type]))
       // The goal chip already counts the wool on a wool day.
-      this.woolChip.classList.toggle('redundant', level.goal.type === 'wool')
+      this.woolChip.classList.toggle('redundant', level.goal.type === 'wool' || level.goal.type === 'herd')
     }
     const g = goalProgress(state)
     const text = level.goal.type === 'ram' ? `${Math.round((g.value / RAM_FLEECE) * 100)} %` : level.goal.type === 'wool' ? `${g.value.toFixed(1)} / ${g.target}` : `${Math.floor(g.value)} / ${g.target}`
-    const reached = g.done || (level.goal.type !== 'home' && level.goal.type !== 'fog' && g.value >= g.target - 1e-6)
+    const reached = g.done || (level.goal.type !== 'home' && level.goal.type !== 'fog' && level.goal.type !== 'herd' && g.value >= g.target - 1e-6)
     if (text + reached !== this.shownGoal) {
       this.shownGoal = text + reached
       this.goalValue.textContent = text
@@ -590,7 +590,12 @@ export class Hud {
     // The Home button: always there; big and glowing from the home call; lit while it leads the flock in.
     this.homeButton.toggleAttribute('data-calling', out && !state.homing && (mode === 'call' || mode === 'now'))
     this.homeButton.toggleAttribute('data-on', state.homing && out)
-    this.homeButton.hidden = !out && state.started
+    // Herding: the flock is driven, not led; no Home button, no walk-home timer, no departure tick.
+    this.homeButton.hidden = (!out && state.started) || state.herd
+    if (state.herd) {
+      this.homeRow.hidden = true
+      this.departTick.style.display = 'none'
+    }
     // The warm glow fades once the flock is on its way.
     if (!out || state.homing) this.warm.hidden = true
   }

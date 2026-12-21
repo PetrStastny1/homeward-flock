@@ -27,7 +27,7 @@ async function fresh(page: Page, lang = 'en'): Promise<void> {
     localStorage.clear()
     sessionStorage.setItem('cleared', '1')
   })
-  await page.goto(`/?lang=${lang}&test`)
+  await page.goto(`/?lang=${lang}&test&grazing`)
   await page.waitForFunction(() => 'homeward' in window)
 }
 

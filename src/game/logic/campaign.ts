@@ -120,7 +120,7 @@ export const OVERRIDES: Record<number, Draft> = {
 }
 
 /** Goal types the generator may pick once the level that introduces them has passed. */
-const GOAL_FROM: Record<GoalType, number> = { wool: 1, home: 2, herbs: 4, ram: 5, lambs: 6, fog: 8, cheese: 10 }
+const GOAL_FROM: Record<GoalType, number> = { wool: 1, home: 2, herbs: 4, ram: 5, lambs: 6, fog: 8, cheese: 10, herd: Infinity }
 const EVENT_FROM: Record<EventKind, number> = { none: 1, lamb: 6, fog: 8, cabbage: 13 }
 /** Goals that need their own event. */
 const GOAL_EVENT: Partial<Record<GoalType, EventKind>> = { lambs: 'lamb', fog: 'fog' }

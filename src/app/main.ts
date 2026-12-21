@@ -1,6 +1,7 @@
 import '../styles/main.css'
 import { createThumbBot, thumbInput, type ThumbBot } from '../game/logic/bot.ts'
 import { createLevelBot, levelBotInput, type LevelBot, type LevelBotStyle } from '../game/logic/levelbot.ts'
+import { herdInput } from '../game/logic/herdbot.ts'
 import { STEP } from '../game/logic/config.ts'
 import { NO_INPUT, advance, createDay, dayFraction, type DayEvent, type DayInput, type DayState } from '../game/logic/day.ts'
 import { buyBuilding, buyCosmetic, completeLevel, nextLevel, offers, takeGifts, type Offer } from '../game/logic/progress.ts'
@@ -169,8 +170,12 @@ function keyDir(): { x: number; y: number } | null {
   return x || y ? { x, y } : null
 }
 
+/** Test hook: the herding bot plays (captures and browser checks of the herding levels). */
+let herdAutoplay = false
+
 /** Input for the next logic steps; one-shot actions go to the first step only. */
 function currentInput(): DayInput {
+  if (herdAutoplay && day.herd) return herdInput(day, 1.5)
   const thumb = stickFinger()
   const dir = keyDir() ?? (thumb ? stickDir(thumb.x - thumb.startX, thumb.y - thumb.startY) : null) ?? padMove
   const input: DayInput = { target: thumb ? null : steerTarget(), dir, whistle: pendingWhistle, sendDog: null, goto: pendingGoto, chase: pendingChase, home: pendingHome }
@@ -1016,6 +1021,10 @@ async function boot(): Promise<void> {
         /** Shows the lost-lamb banner (captures of the event look). */
         hudEvent: () => hud?.event('lamb', t('lostLamb')),
         quitToTitle: () => goTitle(),
+        /** Herding: let the herding bot play (it reacts to wolves 1.5 s late, like a person). */
+        herdBot: (on: boolean) => {
+          herdAutoplay = on
+        },
         /** Straight into a level's day (tests and captures). */
         startLevel: (id: number) => startLevel(id),
         openCard: (id: number) => openCard(id),

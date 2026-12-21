@@ -18,7 +18,7 @@ function watchErrors(page: Page): string[] {
 test('a day starts on the first move, the whistle and pause work', async ({ page }) => {
   const errors = watchErrors(page)
   await page.addInitScript(() => localStorage.clear())
-  await page.goto('/?lang=en')
+  await page.goto('/?lang=en&grazing')
   await play(page)
   // HUD: sheep out / home, wool today with the fleece bar, coins.
   await expect(page.getByTestId('sheep-count')).toHaveText('12')
@@ -57,7 +57,7 @@ test('the menu: settings apply and persist, quit saves the day, Continue resumes
     localStorage.clear()
     sessionStorage.setItem('cleared', '1')
   })
-  await page.goto('/?lang=en&test')
+  await page.goto('/?lang=en&test&grazing')
   // A fresh game: no Continue, a Play and Settings.
   await expect(page.getByTestId('continue')).toHaveCount(0)
   await expect(page.getByTestId('settings')).toBeVisible()
@@ -117,7 +117,7 @@ test('nightfall ends a lost level: flock counted, wool sold, the salaš still lo
     localStorage.clear()
     sessionStorage.setItem('cleared', '1')
   })
-  await page.goto('/?lang=cs')
+  await page.goto('/?lang=cs&grazing')
   await play(page)
   await page.keyboard.down('ArrowUp')
   await page.waitForTimeout(300)
@@ -153,7 +153,7 @@ type TapHooks = {
 test('tap the shepherd to select him, tap the ground and he walks there; tap a wolf and he gives it the crook', async ({ page }) => {
   const errors = watchErrors(page)
   await page.addInitScript(() => localStorage.clear())
-  await page.goto('/?lang=en&test')
+  await page.goto('/?lang=en&test&grazing')
   await play(page)
   await expect(page.getByTestId('hint')).toContainText(/shepherd/i)
   await page.waitForTimeout(2600)
@@ -214,7 +214,7 @@ test('a wolf warns 6–8 s ahead: edge arrow with a countdown, a red blip on the
   const errors = watchErrors(page)
   await page.addInitScript(() => localStorage.clear())
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/?lang=en&test')
+  await page.goto('/?lang=en&test&grazing')
   await play(page)
   await page.keyboard.down('ArrowUp')
   await page.waitForTimeout(400)
@@ -265,7 +265,7 @@ test('pursuit: tap a wolf driving a sheep off, the shepherd runs it down, gives 
   const errors = watchErrors(page)
   await page.addInitScript(() => localStorage.clear())
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/?lang=en&test')
+  await page.goto('/?lang=en&test&grazing')
   await play(page)
   await page.keyboard.down('ArrowUp')
   await page.waitForTimeout(600)
@@ -371,7 +371,7 @@ test('time to go home: the timer counts to night and to the safe departure, the 
   const errors = watchErrors(page)
   await page.addInitScript(() => localStorage.clear())
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/?lang=en&test')
+  await page.goto('/?lang=en&test&grazing')
   await play(page)
   // The timer: time until night as m:ss, and the countdown to the latest safe departure under it.
   await expect(page.getByTestId('night-timer')).toHaveText(/^3:[0-3]\d$/)

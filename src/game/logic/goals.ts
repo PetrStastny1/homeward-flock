@@ -38,6 +38,8 @@ export function goalMet(level: LevelSpec, r: DayResult): boolean {
       return r.cheese >= target
     case 'herbs':
       return r.herbs >= target
+    case 'herd':
+      return r.home >= target
   }
 }
 
@@ -74,6 +76,10 @@ export function goalProgress(state: DayState): { value: number; target: number; 
     case 'cheese': {
       const milk = alive.reduce((a, s) => a + s.milk, 0)
       return { value: cheeseFrom(milk, state.perks.dairy), target, done: false }
+    }
+    case 'herd': {
+      const home = state.sheep.filter((s) => s.state === 'penned').length
+      return { value: home, target, done: home >= target }
     }
     case 'herbs': {
       const value = state.herbsPicked.filter(Boolean).length

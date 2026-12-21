@@ -218,6 +218,8 @@ export interface DayState {
   /** Fog thickness 0 … 1. */
   fog: number
   bonks: number
+  /** A herding level: the sheep move away from the shepherd and the dog instead of following him. */
+  herd: boolean
 }
 
 export interface DayOptions {
@@ -249,28 +251,35 @@ export function createDay(options: DayOptions): DayState {
   const perks = options.perks ?? perksOf(upgrades)
   const seed = level ? level.seed : options.seed
   const rand = seeded(seed)
-  const valley = createValley(recipe, seed, perks.fenced, perks.bridge)
+  // Herding: the pen always has the wide gate with its funnel (a flock is driven in, not led).
+  const herding = level?.goal.type === 'herd'
+  const valley = createValley(recipe, seed, perks.fenced || herding, perks.bridge)
   const count = options.sheep ?? recipe.sheep
   const own = options.own ?? count
   const gateX = (valley.gate.x0 + valley.gate.x1) / 2
+  const herd = level?.goal.type === 'herd' && level.herd ? level.herd : null
+  // Herding: the sheep graze scattered in the level's groups (each group's sheep in a loose circle round it).
+  const groupOf: { x: number; y: number; r: number }[] = []
+  if (herd) for (const g of herd.groups) for (let k = 0; k < g.n; k++) groupOf.push(g)
   const sheep: Sheep[] = []
   for (let i = 0; i < count; i++) {
     // Morning: the flock waits in a loose bunch just outside the gate.
     const angle = rand() * Math.PI * 2
-    const r = Math.sqrt(rand()) * (3 + count * 0.18)
+    const g = groupOf[i]
+    const r = g ? Math.sqrt(rand()) * g.r : Math.sqrt(rand()) * (3 + count * 0.18)
     const kind: SheepKind = i === 0 ? 'leader' : level?.ram && i === 1 ? 'ram' : i % 6 === 3 ? 'straggler' : 'follower'
     sheep.push({
       id: i,
-      x: gateX + Math.cos(angle) * r,
-      y: PEN.y0 - 12 + Math.sin(angle) * r * 0.6,
+      x: g ? g.x + Math.cos(angle) * r : gateX + Math.cos(angle) * r,
+      y: g ? g.y + Math.sin(angle) * r : PEN.y0 - 12 + Math.sin(angle) * r * 0.6,
       vx: 0,
       vy: 0,
       heading: -Math.PI / 2 + (rand() - 0.5),
       kind,
       greed: kind === 'straggler' ? 0.85 + rand() * 0.15 : kind === 'leader' ? 0.5 : kind === 'ram' ? 1 : 0.15 + rand() * 0.3,
-      wool: 0,
+      wool: herd ? herd.wool : 0,
       state: 'out',
-      wentOut: false,
+      wentOut: !!herd,
       grazing: false,
       following: false,
       wander: rand() * Math.PI * 2,
@@ -283,8 +292,9 @@ export function createDay(options: DayOptions): DayState {
   }
   const dogCount = perks.dogs
   const dogs: Dog[] = []
+  const startAt = herd ? herd.start : { x: gateX, y: PEN.y0 - 4 }
   for (let i = 0; i < dogCount; i++) {
-    dogs.push({ x: gateX + (i === 0 ? -6 : 6), y: PEN.y0 - 5, vx: 0, vy: 0, heading: -Math.PI / 2, job: 'heel', target: -1, command: null, commandUntil: 0, barkCooldown: 0 })
+    dogs.push({ x: startAt.x + (i === 0 ? -3 : 3), y: startAt.y + 1.5, vx: 0, vy: 0, heading: -Math.PI / 2, job: 'heel', target: -1, command: null, commandUntil: 0, barkCooldown: 0 })
   }
   const state: DayState = {
     day: level ? level.id : options.day,
@@ -296,7 +306,7 @@ export function createDay(options: DayOptions): DayState {
     time: 0,
     started: false,
     accumulator: 0,
-    shepherd: { x: gateX, y: PEN.y0 - 4, vx: 0, vy: 0, heading: -Math.PI / 2, dest: null, path: [], chase: -1, chaseFor: 0, swing: 0, repath: 0 },
+    shepherd: { x: startAt.x, y: startAt.y, vx: 0, vy: 0, heading: -Math.PI / 2, dest: null, path: [], chase: -1, chaseFor: 0, swing: 0, repath: 0 },
     sheep,
     dogs,
     wolves: [],
@@ -322,6 +332,7 @@ export function createDay(options: DayOptions): DayState {
     cabbage: 0,
     fog: 0,
     bonks: 0,
+    herd: !!herd,
   }
   state.flock = flockCentre(state)
   updateHomeTrip(state, [])
@@ -387,7 +398,7 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
   state.flock = flockCentre(state)
   const sh = state.shepherd
   state.travel = !!state.level && !state.homing && sh.chase < 0 && !!sh.dest && pathLength(sh, sh.path) > TRAVEL_FROM
-  updateHomeTrip(state, events)
+  if (!state.herd) updateHomeTrip(state, events)
   regrow(state)
   if (state.level) stepEvents(state, dt, events)
   stepSheep(state, dt, events)
@@ -406,9 +417,9 @@ export function step(state: DayState, input: DayInput, events: DayEvent[]): void
     state.night = true
     events.push({ type: 'night' })
   }
-  if (state.night) strayInTheDark(state, events)
-  // Sunset is not the end: a short moonlit walk home, with the wolves still about.
-  if (state.homeFor >= 1.2 || state.time >= state.length + NIGHT_GRACE) finishDay(state, events)
+  if (state.night && !state.herd) strayInTheDark(state, events)
+  // Sunset is not the end: a short moonlit walk home, with the wolves still about. Herding: time up is the end.
+  if (state.homeFor >= 1.2 || state.time >= state.length + (state.herd ? 0 : NIGHT_GRACE)) finishDay(state, events)
 }
 
 /** v6: after sunset the sheep farthest out loses the flock every NIGHT_STRAY_EVERY s (see config). */
@@ -575,7 +586,7 @@ export function finishDay(state: DayState, events: DayEvent[]): void {
   let ramWool = 0
   const gateX = (state.valley.gate.x0 + state.valley.gate.x1) / 2
   for (const s of state.sheep) {
-    const nearHome = s.state === 'out' && Math.hypot(s.x - gateX, s.y - state.valley.gate.y) < NIGHT_HOME_RADIUS
+    const nearHome = !state.herd && s.state === 'out' && Math.hypot(s.x - gateX, s.y - state.valley.gate.y) < NIGHT_HOME_RADIUS
     if (s.state === 'penned' || nearHome) {
       home++
       wool += s.wool
@@ -595,7 +606,13 @@ export function finishDay(state: DayState, events: DayEvent[]): void {
   const herbs = state.herbsPicked.filter(Boolean).length
   const cheese = cheeseFrom(milk, state.perks.dairy)
   const result: DayResult = { total: state.sheep.length, home, ranAway, chased, slippedIn, wool, allHome, stars: 0, milk, cheese, lambsHome, herbs, cabbageCost: Math.round(state.cabbage * CABBAGE_COST), ramHome, ramWool, goalMet: false, beforeDark, bonks: state.bonks, villageWool }
-  if (state.level) {
+  if (state.level?.herd && state.herd) {
+    // Herding: ★ the goal, ★★ at most one sheep lost, ★★★ everyone in within the par time.
+    const level = state.level
+    result.goalMet = goalMet(level, result)
+    const lost = result.total - result.home
+    result.stars = result.goalMet ? 1 + (lost <= 1 ? 1 : 0) + (lost === 0 && state.time <= level.herd!.par ? 1 : 0) : 0
+  } else if (state.level) {
     const level = state.level
     result.goalMet = goalMet(level, result)
     const allIn = allHome && lambsHome === state.lambs.length

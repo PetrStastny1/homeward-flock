@@ -23,6 +23,8 @@ export type GoalType =
   | 'cheese'
   /** Pick at least `target` herb bunches. */
   | 'herbs'
+  /** Herding (Dec 2026): drive at least `target` of the scattered sheep into the pen before the time runs out. */
+  | 'herd'
 
 export type EventKind = 'none' | 'fog' | 'lamb' | 'cabbage'
 
@@ -84,8 +86,27 @@ export interface LevelSpec extends DayRecipe {
   bonusWool: number
   /** What the level brings to the salaš once reached. */
   unlock: readonly UnlockId[]
+  /** Herding levels: where the scattered sheep graze at the start, where the shepherd starts, the par time. */
+  herd?: HerdSetup
   /** Results of the bot check (tools/levels.ts), for the docs and the tests. */
   check?: LevelCheck
+}
+
+export interface HerdGroup extends Vec {
+  /** Sheep in this group. */
+  n: number
+  /** Radius they are scattered over. */
+  r: number
+}
+
+export interface HerdSetup {
+  groups: readonly HerdGroup[]
+  /** Where the shepherd (and the dog beside him) starts. */
+  start: Vec
+  /** Third star: everyone in the pen within this many seconds. */
+  par: number
+  /** Fleece every sheep carries (sold at the salaš as before). */
+  wool: number
 }
 
 export interface LevelCheck {

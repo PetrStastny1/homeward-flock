@@ -22,6 +22,9 @@ import {
   WOOL_CAP_PRIZE,
   SHEEP_TRAIL,
   SHEEP_YIELD,
+  HERD_COHESION,
+  HERD_DRIVE,
+  HERD_PRESSURE,
 } from './config.ts'
 import type { DayEvent, DayState, Sheep } from './day.ts'
 import { KIND, grassAt, pushOut, streamAt, tileIndex } from './valley.ts'
@@ -212,6 +215,11 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
       }
     }
 
+    if (state.herd) {
+      herdSheep(state, s, { sepX, sepY, cohX, cohY, aliX, aliY, n, fleeX, fleeY, threat }, dt, events)
+      continue
+    }
+
     // The shepherd: home, or the gate when he is inside the pen (the fence is in the way).
     let inviteX = shepherdHome ? gateX : shepherd.x - walkX * trail
     let inviteY = shepherdHome ? gateY + 2 : shepherd.y - walkY * trail
@@ -353,6 +361,88 @@ export function stepSheep(state: DayState, dt: number, events: DayEvent[]): void
       s.grazing = false
       events.push({ type: 'penned', sheep: s.id })
     }
+  }
+}
+
+interface Neighbourhood {
+  sepX: number
+  sepY: number
+  cohX: number
+  cohY: number
+  aliX: number
+  aliY: number
+  n: number
+  fleeX: number
+  fleeY: number
+  threat: boolean
+}
+
+/**
+ * Herding: the sheep move away from the shepherd (within HERD_PRESSURE, harder the closer he is) and from the
+ * dog, keep with the sheep round them, and graze when nobody presses them. Driven, a group moves as one (they
+ * match their neighbours' heading), slower than he walks, so he can get round them.
+ */
+function herdSheep(state: DayState, s: Sheep, nb: Neighbourhood, dt: number, events: DayEvent[]): void {
+  const { shepherd, valley } = state
+  let wantX = 0
+  let wantY = 0
+  const px = s.x - shepherd.x
+  const py = s.y - shepherd.y
+  const pd = Math.hypot(px, py)
+  let pressure = 0
+  if (pd < HERD_PRESSURE && pd > 1e-6) {
+    pressure = 1 - pd / HERD_PRESSURE
+    const k = 1.5 + pressure * 6
+    // A group is driven as a group: mostly along the line from him through the group's centre, a little
+    // straight away from him; a sheep off on its own just moves away from him.
+    // Its group: itself and the sheep within NEIGHBOUR metres.
+    const gx = (nb.cohX + s.x) / (nb.n + 1)
+    const gy = (nb.cohY + s.y) / (nb.n + 1)
+    const fx = gx - shepherd.x
+    const fy = gy - shepherd.y
+    const fd = Math.hypot(fx, fy)
+    const inFlock = nb.n >= 2 && fd > 1
+    let dx = px / pd
+    let dy = py / pd
+    if (inFlock) {
+      dx = dx * 0.45 + fx / fd
+      dy = dy * 0.45 + fy / fd
+      const l = Math.hypot(dx, dy)
+      dx /= l
+      dy /= l
+    }
+    wantX += dx * k
+    wantY += dy * k
+  }
+  const dogPush = Math.hypot(nb.fleeX, nb.fleeY)
+  const driven = pressure > 0 || dogPush > 0.05
+  if (nb.n > 0) {
+    const cx = nb.cohX / nb.n - s.x
+    const cy = nb.cohY / nb.n - s.y
+    const c = HERD_COHESION * (driven ? 1.4 : 1)
+    wantX += cx * c
+    wantY += cy * c
+    if (driven) {
+      // Neighbours that are being driven pull this one along the same way.
+      wantX += (nb.aliX / nb.n) * 0.55
+      wantY += (nb.aliY / nb.n) * 0.55
+    }
+  }
+  if (!driven && !nb.threat) {
+    s.wander += (state.rand() - 0.5) * dt * 1.5
+    s.grazing = Math.hypot(s.vx, s.vy) < 0.6
+    wantX += Math.cos(s.wander) * 0.35
+    wantY += Math.sin(s.wander) * 0.35
+  } else s.grazing = false
+  wantX += nb.sepX * 6 + nb.fleeX
+  wantY += nb.sepY * 6 + nb.fleeY
+  integrate(s, wantX, wantY, nb.threat ? SHEEP_FLEE : driven ? HERD_DRIVE : 1.1, dt)
+  pushOut(valley, s, SHEEP_RADIUS, false)
+  if (insidePen(s.x, s.y)) {
+    s.state = 'penned'
+    s.following = false
+    s.grazing = false
+    events.push({ type: 'penned', sheep: s.id })
   }
 }
 

@@ -46,8 +46,15 @@ function prizeDen(prize: Vec): Vec {
   return edges.reduce((a, b) => (Math.hypot(b.x - prize.x, b.y - prize.y) < Math.hypot(a.x - prize.x, a.y - prize.y) ? b : a))
 }
 
+/** Herding (Dec 2026): the eyes show for a shorter while, a wolf is on the flock in a few seconds. */
+const HERD_WARNING = 3.5
+
+function warningFor(state: DayState): number {
+  return state.herd ? HERD_WARNING : WOLF_WARNING
+}
+
 function spawn(state: DayState, den: Vec, events: DayEvent[]): void {
-  const wolf: Wolf = { id: state.wolves.length, x: den.x, y: den.y, vx: 0, vy: 0, heading: 0, state: 'warning', timer: WOLF_WARNING, den, target: -1, hit: 0, bonked: false }
+  const wolf: Wolf = { id: state.wolves.length, x: den.x, y: den.y, vx: 0, vy: 0, heading: 0, state: 'warning', timer: warningFor(state), den, target: -1, hit: 0, bonked: false }
   state.wolves.push(wolf)
   events.push({ type: 'wolfWarn', wolf: wolf.id })
 }
@@ -58,6 +65,7 @@ function spawn(state: DayState, den: Vec, events: DayEvent[]): void {
  * chased off at the last moment must not cost the whole flock.
  */
 export function wolvesMayStart(state: DayState): boolean {
+  if (state.herd) return state.flock.out > 0
   return !state.home.called && !state.homing && state.time < state.home.departAt - HOME_CALL_LEAD - 2 && state.flock.out > 0
 }
 
@@ -114,7 +122,9 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
         // Aim where the sheep will be, so a walking flock can be cut off, not just followed.
         const lead = Math.min(2.5, gap / WOLF_SPEED)
         // It trots in while far off (time for the player and the dog), then runs, then lunges.
-        moveWolf(wolf, prey.x + prey.vx * lead, prey.y + prey.vy * lead, lunge ? WOLF_LUNGE_SPEED : gap > WOLF_CLOSE ? WOLF_APPROACH_SPEED : WOLF_SPEED, dt)
+        // Herding: no slow trot in; the short level has no time for it.
+        const approach = state.herd ? WOLF_SPEED : WOLF_APPROACH_SPEED
+        moveWolf(wolf, prey.x + prey.vx * lead, prey.y + prey.vy * lead, lunge ? WOLF_LUNGE_SPEED : gap > WOLF_CLOSE ? approach : WOLF_SPEED, dt)
         const shepherd = Math.hypot(wolf.x - state.shepherd.x, wolf.y - state.shepherd.y)
         const homeMeadow = fenced && Math.hypot(wolf.x - gateX, wolf.y - state.valley.gate.y) < state.perks.meadowRadius
         if (shepherd < SHEPHERD_SCARE) bonk(state, wolf, events)
@@ -193,7 +203,7 @@ export function stepWolves(state: DayState, dt: number, events: DayEvent[]): voi
           wolf.x = wolf.den.x
           wolf.y = wolf.den.y
           wolf.state = 'warning'
-          wolf.timer = WOLF_WARNING
+          wolf.timer = warningFor(state)
           events.push({ type: 'wolfWarn', wolf: wolf.id })
         }
         break

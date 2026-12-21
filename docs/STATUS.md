@@ -1,5 +1,15 @@
 # Status: Homeward Flock
 
+## herd (branch `herd`, from `painted` c44d42f, Dec 21 2026): herding instead of grazing
+
+Petr after playing painted: boring after two days ("pastýř chodí a pase ovce"); the critic (/home/claude/research/pastyr-kritik-2.md) agreed. Petr chose: build it on herding, start right on the pasture, wolves really steal sheep unless he steps in.
+
+- **Rules:** a herding level (`goal.type === 'herd'`, `level.herd`) starts with the flock grazing in groups (`herd.groups`) and the shepherd beside them. Sheep move away from him (HERD_PRESSURE 10 m; a group is driven along his line through its centre) and from the dog; calm, they graze and drift back together (HERD_COHESION). Driven sheep walk at HERD_DRIVE 4.4 m/s, under his 6. The pen always has the funnel gate. Wolves: 3.5 s warning, straight in at full speed, repeat while sheep are out; a caught sheep is driven off and lost after 5 s unless he or the dog gets there. The dog heels at his side (its push widens his); the whistle sends it at the nearest wolf after the sheep, else round the farthest stray. Time up ends the level (no moonlit grace). Stars: ★ `need` sheep penned, ★★ at most one lost, ★★★ none lost within `par` s. Penned sheep carry 0.5 wool each (coins as before).
+- **Levels:** 8 hand-made levels in `src/game/logic/herdCampaign.ts` on top of chapter 1's ids, seeds and unlocks (`src/content/levels.ts`; `?grazing` plays the old chapter, used by the older browser tests). `node tools/herd-levels.ts [runs]` (REACT=2 for a bot that notices wolves late, NOLIMIT=1 without the clock) measures them with the herding bot (`herdbot.ts`).
+- **Check (8 runs, REACT 2):** every level won 88–100 %, bot time p50 14 s (L1) … 88 s (L8) against lengths 45 … 160 s. The bot rarely loses a sheep (it runs at a wolf at once); a person busy driving loses some. Not measured: a person on a phone.
+- **Open:** levels 9–20 (the stream and the bridges, the high pasture); whether the dog should be steered directly; sheep lost to wolves are back next level (no penalty beyond stars).
+
+
 Updated 2026-12-20 (painted on branch `painted`, from `look2` 0b6f2b1; look2 on branch `look2`, from `look` 27823be; the look pass on branch `look`; before it v1 phase 1 on branch `v1`, from `prototype-v2` c20e44e: levels, the salaš, events; after Petr played v6).
 
 - **Goal now:** v1 per the plan /home/claude/research/pastyr-postup.md. Phase 1 (this branch) = chapter 1 "Jaro pod salaší" playable end to end; Petr plays it before phase 2.
