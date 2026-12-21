@@ -1,0 +1,294 @@
+import { t, type TextKey } from '../i18n/i18n.ts'
+import { offerVisible, type IdleEvent, type IdleState, type OfferId } from '../game/logic/idle.ts'
+import { icon, type IconName } from './icons.ts'
+
+/** What the HUD needs from the pasture: world to screen. */
+export interface Projector {
+  toScreen(x: number, y: number, width: number, height: number, lift?: number): { x: number; y: number; behind: boolean }
+}
+
+const OFFER_ICON: Record<OfferId, IconName> = { sheep: 'sheep', basket: 'basket', wheel: 'yarn', dog: 'dog', dairy: 'dairy', meadow: 'fence', press: 'cheese', helper: 'hat', bridge: 'bridge' }
+
+/**
+ * The salaš HUD: the purse and the basket in the green bar, the pause button, labels over the rings (what it
+ * buys, what is left to pay) and over the pads, floating "+21" and short notes, wolf markers at the screen edge,
+ * the joystick ring, and the card when the bridge is bought. Every cue is visual (most people play muted).
+ */
+export class IdleHud {
+  readonly pause: HTMLButtonElement
+  private readonly root: HTMLElement
+  private readonly coinValue: HTMLElement
+  private readonly coinChip: HTMLElement
+  private readonly basketValue: HTMLElement
+  private readonly basketChip: HTMLElement
+  private readonly sheepValue: HTMLElement
+  private readonly tags = new Map<OfferId, { node: HTMLElement; price: HTMLElement }>()
+  private readonly padTags: HTMLElement[] = []
+  private readonly layer: HTMLElement
+  private readonly wolves: HTMLElement[] = []
+  private readonly stickRing: HTMLElement
+  private readonly stickKnob: HTMLElement
+  private readonly hint: HTMLElement
+  private hintFor = 0
+  private shownCoins = -1
+  private shownBasket = ''
+  private shownSheep = -1
+  onEnd: (() => void) | null = null
+
+  constructor(root: HTMLElement, keyboard: boolean) {
+    this.root = root
+    root.replaceChildren()
+    const top = document.createElement('div')
+    top.className = 'hud-top'
+    const bar = document.createElement('div')
+    bar.className = 'hud-bar'
+    const chip = (name: IconName, testid: string) => {
+      const c = document.createElement('div')
+      c.className = 'chip'
+      const v = document.createElement('span')
+      v.dataset.testid = testid
+      c.append(icon(name), v)
+      return { c, v }
+    }
+    const coins = chip('coin', 'idle-coins')
+    const basket = chip('basket', 'idle-basket')
+    const sheep = chip('sheep', 'idle-sheep')
+    this.coinChip = coins.c
+    this.coinValue = coins.v
+    this.basketChip = basket.c
+    this.basketValue = basket.v
+    this.sheepValue = sheep.v
+    bar.append(icon('ornament', 'icon ornament'), coins.c, basket.c, sheep.c, icon('ornament', 'icon ornament'))
+    this.pause = document.createElement('button')
+    this.pause.type = 'button'
+    this.pause.className = 'round-button'
+    this.pause.setAttribute('aria-label', t('menu'))
+    this.pause.dataset.testid = 'pause-button'
+    this.pause.append(icon('pause'))
+    const row = document.createElement('div')
+    row.className = 'hud-row'
+    const spacer = document.createElement('div')
+    const corner = document.createElement('div')
+    corner.className = 'corner'
+    corner.append(this.pause)
+    row.append(spacer, corner)
+    top.append(bar, row)
+    this.layer = document.createElement('div')
+    this.layer.className = 'idle-layer'
+    this.stickRing = document.createElement('div')
+    this.stickRing.className = 'stick'
+    this.stickKnob = document.createElement('div')
+    this.stickKnob.className = 'stick-knob'
+    this.stickRing.append(this.stickKnob)
+    this.hint = document.createElement('div')
+    this.hint.className = 'hint'
+    this.hint.append(icon('hand'), document.createTextNode(keyboard ? t('idleHintKeys') : t('idleHintTouch')))
+    root.append(this.layer, top, this.stickRing, this.hint)
+  }
+
+  stick(at: { x: number; y: number } | null, knob = { x: 0, y: 0 }): void {
+    this.stickRing.classList.toggle('on', !!at)
+    if (at) {
+      this.stickRing.style.left = `${at.x}px`
+      this.stickRing.style.top = `${at.y}px`
+      this.stickKnob.style.transform = `translate(${knob.x.toFixed(1)}px, ${knob.y.toFixed(1)}px)`
+      this.hint.hidden = true
+    }
+  }
+
+  private place(node: HTMLElement, at: { x: number; y: number; behind: boolean }, width: number, height: number): boolean {
+    const show = !at.behind && at.x > -60 && at.x < width + 60 && at.y > -60 && at.y < height + 60
+    node.hidden = !show
+    if (show) {
+      node.style.left = `${at.x.toFixed(1)}px`
+      node.style.top = `${at.y.toFixed(1)}px`
+    }
+    return show
+  }
+
+  update(state: IdleState, view: Projector, width: number, height: number): void {
+    // The hint goes once he has walked a bit, or after a few seconds.
+    if (!this.hint.hidden) {
+      this.hintFor += 1 / 60
+      const sh = state.day.shepherd
+      if (this.hintFor > 7 || Math.hypot(sh.x - 100, sh.y - 226) > 6) this.hint.hidden = true
+    }
+    const coins = Math.floor(state.coins)
+    if (coins !== this.shownCoins) {
+      this.shownCoins = coins
+      this.coinValue.textContent = `${coins}`
+    }
+    const basket = `${state.carry.length}/${state.basket}`
+    if (basket !== this.shownBasket) {
+      this.shownBasket = basket
+      this.basketValue.textContent = basket
+      this.basketChip.classList.toggle('full', state.carry.length >= state.basket)
+    }
+    const sheep = state.day.sheep.filter((s) => s.state !== 'gone').length
+    if (sheep !== this.shownSheep) {
+      this.shownSheep = sheep
+      this.sheepValue.textContent = `${sheep}`
+    }
+    // Ring labels: what it buys and the coins still to pay.
+    for (const o of state.offers) {
+      let tag = this.tags.get(o.id)
+      if (!tag) {
+        const node = document.createElement('div')
+        node.className = 'idle-tag'
+        node.dataset.testid = `ring-${o.id}`
+        const name = document.createElement('span')
+        name.className = 'idle-tag-name'
+        name.textContent = t(`offer.${o.id}` as TextKey)
+        const price = document.createElement('span')
+        price.className = 'idle-tag-price'
+        node.append(icon(OFFER_ICON[o.id]), name, price)
+        this.layer.append(node)
+        tag = { node, price }
+        this.tags.set(o.id, tag)
+      }
+      if (!offerVisible(state, o)) {
+        tag.node.hidden = true
+        continue
+      }
+      const left = Math.ceil(o.prices[o.level] - o.paid)
+      const priceText = `${left}`
+      if (tag.price.textContent !== priceText) tag.price.textContent = priceText
+      tag.node.classList.toggle('afford', state.coins >= left)
+      this.place(tag.node, view.toScreen(o.at.x, o.at.y, width, height, 0.4), width, height)
+    }
+    // Pad badges: what goes in, what comes out, where to sell, where the coins are.
+    const pads: { at: { x: number; y: number }; name: IconName; show: boolean; count: number }[] = [
+      ...state.stations.flatMap((st) => [
+        { at: st.input, name: (st.from === 'wool' ? 'wool' : 'milk') as IconName, show: st.built, count: st.queue },
+        { at: st.output, name: (st.to === 'yarn' ? 'yarn' : 'cheese') as IconName, show: st.built, count: st.ready },
+      ]),
+      { at: state.stall.drop, name: 'hut', show: true, count: state.stall.stock.yarn + state.stall.stock.cheese },
+      { at: state.stall.cash, name: 'coin', show: true, count: state.stall.coins },
+    ]
+    pads.forEach((p, i) => {
+      let node = this.padTags[i]
+      if (!node) {
+        node = document.createElement('div')
+        node.className = 'idle-pad'
+        node.append(icon(p.name), document.createElement('span'))
+        this.layer.append(node)
+        this.padTags[i] = node
+      }
+      if (!p.show) {
+        node.hidden = true
+        return
+      }
+      const span = node.lastElementChild as HTMLElement
+      const text = p.count > 0 ? `${p.count}` : ''
+      if (span.textContent !== text) span.textContent = text
+      this.place(node, view.toScreen(p.at.x, p.at.y, width, height, 0), width, height)
+    })
+    this.updateWolves(state, view, width, height)
+  }
+
+  private updateWolves(state: IdleState, view: Projector, width: number, height: number): void {
+    const active = state.day.wolves.filter((w) => w.state === 'warning' || w.state === 'stalking' || w.state === 'herding')
+    while (this.wolves.length < active.length) {
+      const m = document.createElement('div')
+      m.className = 'marker wolf'
+      m.dataset.testid = 'wolf-marker'
+      const pointer = document.createElement('div')
+      pointer.className = 'pointer'
+      pointer.append(icon('arrow'))
+      m.append(icon('wolfHead'), pointer)
+      this.layer.append(m)
+      this.wolves.push(m)
+    }
+    this.wolves.forEach((m, i) => {
+      const w = active[i]
+      if (!w) {
+        m.hidden = true
+        return
+      }
+      m.hidden = false
+      const at = view.toScreen(w.x, w.y, width, height, 1.5)
+      const pad = 44
+      const top = 120
+      let x = at.x
+      let y = at.y
+      if (at.behind) {
+        x = width - x
+        y = height
+      }
+      const inside = !at.behind && x > pad && x < width - pad && y > top && y < height - pad
+      m.classList.toggle('grab', w.state === 'herding')
+      const cx = Math.min(width - pad, Math.max(pad, x))
+      const cy = Math.min(height - pad, Math.max(top, y))
+      m.style.left = `${cx}px`
+      m.style.top = `${inside ? cy - 70 : cy}px`
+      const pointer = m.querySelector<HTMLElement>('.pointer')!
+      pointer.hidden = inside
+      if (!inside) pointer.style.transform = `rotate(${Math.atan2(y - cy, x - cx) + Math.PI / 2}rad)`
+    })
+  }
+
+  /** Floating notes: coins collected, a full basket, a sheep taken, a purchase. */
+  react(state: IdleState, events: IdleEvent[], view: Projector, width: number, height: number): void {
+    const sh = state.day.shepherd
+    for (const e of events) {
+      if (e.type === 'cash') {
+        this.float(`+${Math.round(e.amount)}`, 'coin', view.toScreen(e.at.x, e.at.y, width, height, 1.5), 'gold')
+        this.coinChip.classList.remove('bump')
+        void this.coinChip.offsetWidth
+        this.coinChip.classList.add('bump')
+      } else if (e.type === 'full') this.float(t('basketFull'), 'basket', view.toScreen(sh.x, sh.y, width, height, 6), 'note')
+      else if (e.type === 'sheepLost') this.float(t('sheepTaken'), 'wolfHead', view.toScreen(sh.x, sh.y, width, height, 6), 'bad')
+      else if (e.type === 'wolfScared') {
+        const w = state.day.wolves[e.wolf]
+        if (w) this.float(e.by === 'dog' ? t('dogChased') : t('wolfChased'), e.by === 'dog' ? 'dog' : 'wolfHead', view.toScreen(w.x, w.y, width, height, 3), 'note')
+      } else if (e.type === 'bought') {
+        const o = state.offers.find((x) => x.id === e.offer)!
+        this.float(t(`offer.${e.offer}` as TextKey), OFFER_ICON[e.offer], view.toScreen(o.at.x, o.at.y, width, height, 3), 'gold')
+      } else if (e.type === 'sold') {
+        // A small coin pops over the counter for every sale.
+        this.float(`+${e.price}`, 'coin', view.toScreen(state.stall.counter.x, state.stall.counter.y, width, height, 3.5), 'small')
+      }
+    }
+  }
+
+  private float(text: string, name: IconName, at: { x: number; y: number; behind: boolean }, kind: 'gold' | 'note' | 'bad' | 'small'): void {
+    if (at.behind) return
+    const node = document.createElement('div')
+    node.className = `idle-float ${kind}`
+    node.append(icon(name), document.createTextNode(text))
+    node.style.left = `${at.x}px`
+    node.style.top = `${at.y}px`
+    this.layer.append(node)
+    setTimeout(() => node.remove(), 1400)
+  }
+
+  /** The end of the prototype: the bridge to the next valley is built. */
+  showEnd(state: IdleState): void {
+    const card = document.createElement('div')
+    card.className = 'idle-end'
+    card.dataset.testid = 'idle-end'
+    const h = document.createElement('h2')
+    h.textContent = t('idleEndTitle')
+    const p = document.createElement('p')
+    p.textContent = t('idleEndText')
+    const stats = document.createElement('div')
+    stats.className = 'idle-end-stats'
+    const stat = (name: IconName, n: number) => {
+      const s = document.createElement('span')
+      s.append(icon(name), document.createTextNode(`${n}`))
+      return s
+    }
+    stats.append(stat('yarn', state.sold.yarn), stat('cheese', state.sold.cheese), stat('sheep', state.day.sheep.filter((s) => s.state !== 'gone').length))
+    const ok = document.createElement('button')
+    ok.type = 'button'
+    ok.className = 'button primary'
+    ok.dataset.testid = 'idle-end-ok'
+    ok.textContent = t('idleEndOk')
+    ok.addEventListener('click', () => {
+      card.remove()
+      this.onEnd?.()
+    })
+    card.append(h, p, stats, ok)
+    this.root.append(card)
+  }
+}

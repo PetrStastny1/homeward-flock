@@ -174,6 +174,8 @@ interface Fx {
 export class Pasture {
   readonly renderer: WebGLRenderer
   readonly scene = new Scene()
+  /** Salaš (Dec 2026): the pen is the yard now; hide the home pin and its ring over the old gate. */
+  noPen = false
   readonly camera = new PerspectiveCamera(40, 1, 1, 700)
   private readonly hemi = new HemisphereLight()
   private readonly sun = new DirectionalLight()
@@ -621,7 +623,9 @@ export class Pasture {
       const y = -90 + rand() * (L + 110)
       if (!outside(x, y)) continue
       // Room by the salaš and the gate, so the pen is not walled in; a clearing for the far cabin.
-      if (y > PEN.y0 - 6 && x > PEN.x0 - 10 && x < hutX + 14 && y < L + 12) continue
+      if (y > PEN.y0 - 6 && x > PEN.x0 - 10 && x < hutX + 26 && y < L + 12) continue
+      // Salaš (Dec 2026): the camera stands south of the yard; no trees between it and the yard.
+      if (y > L - 2 && x > PEN.x0 - 50 && x < PEN.x1 + 50 && y < L + 45) continue
       if (y < FOREST_MARGIN && y > FAR_CABIN.y - 18 && Math.abs(x - FAR_CABIN.x) < 20 - Math.max(0, FAR_CABIN.y - 6 - y) * 0.5) continue
       const depth = edgeDist(x, y)
       if (depth > 16 && rand() > 0.28) continue
@@ -668,7 +672,8 @@ export class Pasture {
 
     // The salaš cabin beside the pen, with chimney smoke, a lit window at dusk and a lantern post at the gate.
     const hutH = 10
-    const hutAt = new Vector3(hutX + 4 - W / 2, 0, (PEN.y0 + PEN.y1) / 2 - L / 2 + 2)
+    // Salaš (Dec 2026): the cabin stands a little further east, clear of the dairy by the yard.
+    const hutAt = new Vector3(hutX + 16 - W / 2, 0, (PEN.y0 + PEN.y1) / 2 - L / 2 + 2)
     cards.push({ sprite: 'cabin', x: hutAt.x, z: hutAt.z, height: hutH, sink: 0.12, fade: true })
     const hutW = hutH * (1328 / 902)
     this.smokeFrom.set(hutAt.x + (0.235 - 0.5) * hutW, (0.87 - 0.12) * hutH, hutAt.z)
@@ -1251,7 +1256,9 @@ export class Pasture {
       s.sprite.scale.setScalar(1.4 + s.age * 5)
       ;(s.sprite.material as SpriteMaterial).opacity = Math.sin(s.age * Math.PI) * 0.7
     }
-    // The home pin bobs over the gate, its ring breathes.
+    // The home pin bobs over the gate, its ring breathes (the salaš has no pen: neither shows).
+    this.homePin.visible = !this.noPen
+    this.homeRing.visible = !this.noPen
     this.homePin.position.y = 5.2 + (reduceMotion ? 0 : Math.sin(now * 2.2) * 0.25)
     this.homeRing.scale.setScalar(2.6 + (reduceMotion ? 0 : Math.sin(now * 2.2) * 0.2))
 

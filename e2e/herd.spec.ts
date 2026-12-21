@@ -4,7 +4,7 @@ test('herding: the day card, no Home button, the pen counter, and the herding bo
   test.setTimeout(120000)
   await page.addInitScript(() => localStorage.clear())
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/?lang=cs&test')
+  await page.goto('/?lang=cs&test&levels')
   await page.getByTestId('play').click()
   await expect(page.getByTestId('card-goal')).toContainText('Zažeň do ohrady aspoň 6 ovcí')
   await page.waitForFunction(() => (window as unknown as { homeward?: { startLevel?: unknown } }).homeward?.startLevel)

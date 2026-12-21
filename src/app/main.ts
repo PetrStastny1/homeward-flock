@@ -2,6 +2,10 @@ import '../styles/main.css'
 import { createThumbBot, thumbInput, type ThumbBot } from '../game/logic/bot.ts'
 import { createLevelBot, levelBotInput, type LevelBot, type LevelBotStyle } from '../game/logic/levelbot.ts'
 import { herdInput } from '../game/logic/herdbot.ts'
+import { advanceIdle, createIdle, toSave, type IdleEvent, type IdleSave, type IdleState } from '../game/logic/idle.ts'
+import { idleBotInput } from '../game/logic/idlebot.ts'
+import type { IdleProps } from '../game/render3d/idleProps.ts'
+import { IdleHud } from '../ui/idleHud.ts'
 import { STEP } from '../game/logic/config.ts'
 import { NO_INPUT, advance, createDay, dayFraction, type DayEvent, type DayInput, type DayState } from '../game/logic/day.ts'
 import { buyBuilding, buyCosmetic, completeLevel, nextLevel, offers, takeGifts, type Offer } from '../game/logic/progress.ts'
@@ -138,10 +142,10 @@ function stickFinger(): Finger | null {
 }
 function drawStick(): void {
   const f = stickFinger()
-  hud?.stick(f ? { x: f.startX, y: f.startY } : null, f ? knobOffset(f.x - f.startX, f.y - f.startY) : undefined)
+  ;(salas?.hud ?? hud)?.stick(f ? { x: f.startX, y: f.startY } : null, f ? knobOffset(f.x - f.startX, f.y - f.startY) : undefined)
 }
 function releaseStick(): void {
-  hud?.stick(null)
+  ;(salas?.hud ?? hud)?.stick(null)
 }
 
 /** The first connected gamepad: left stick walks, A whistles, B or Y sends him home, Start pauses. */
@@ -217,7 +221,7 @@ function wolfAt(x: number, y: number): number | null {
  * there. The taught way is select, then target; a direct tap on the ground works too.
  */
 function tap(x: number, y: number): void {
-  if (!pasture) return
+  if (!pasture || salas) return
   // A wolf first: with the low look-pass camera the shepherd's tall hit area can reach up over a wolf behind him.
   const wolf = wolfAt(x, y)
   if (wolf !== null) {
@@ -349,11 +353,165 @@ addEventListener('blur', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     sound.suspend()
+    saveSalas()
     if (mode === 'day') pause()
     else if (mode === 'paused') saveDay()
   } else sound.unlock()
 })
 addEventListener('resize', resize)
+
+// ---------- Salaš (arcade idle, Dec 2026) ----------
+
+/**
+ * The salaš is the game now (the designer's third review); the herding levels stay on `?levels`, the grazing
+ * chapter on `?grazing`.
+ */
+const salasGame = !params.has('levels') && !params.has('grazing')
+const SALAS_KEY = 'homeward-flock.salas.v1'
+
+interface SalasRun {
+  state: IdleState
+  hud: IdleHud
+  props: IdleProps | null
+  /** Test hook: the salaš bot plays. */
+  bot: boolean
+  savedAt: number
+}
+let salas: SalasRun | null = null
+
+function loadSalas(): IdleSave | undefined {
+  try {
+    const raw = localStorage.getItem(SALAS_KEY)
+    if (!raw) return undefined
+    const s = JSON.parse(raw) as IdleSave
+    return typeof s.coins === 'number' && s.levels && typeof s.sheep === 'number' ? s : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function saveSalas(): void {
+  if (!salas) return
+  try {
+    localStorage.setItem(SALAS_KEY, JSON.stringify(toSave(salas.state)))
+  } catch {
+    // Private mode or a full store: the salaš just is not kept.
+  }
+}
+
+function startSalas(fresh = false): void {
+  sound.unlock()
+  sound.tap()
+  if (fresh) {
+    try {
+      localStorage.removeItem(SALAS_KEY)
+    } catch {
+      // nothing kept anyway
+    }
+  }
+  const state = createIdle(7, fresh ? undefined : loadSalas())
+  day = state.day
+  salas?.props?.dispose()
+  salas = { state, hud: new IdleHud(hudRoot, !coarsePointer.matches), props: null, bot: false, savedAt: 0 }
+  hud = null
+  pasture?.setSalas({ shed: 0, pens: 0, kennel: 0, fences: 0, dairy: 0, bridge: 0 })
+  if (pasture) pasture.noPen = true
+  const run = salas
+  void import('../game/render3d/idleProps.ts').then((m) => {
+    if (salas === run && pasture) run.props = new m.IdleProps(pasture.scene)
+  })
+  salas.hud.pause.addEventListener('click', pause)
+  salas.hud.onEnd = () => {
+    mode = 'day'
+  }
+  view = { x: state.day.shepherd.x, y: state.day.shepherd.y }
+  userZoom = ZOOM_PRESETS[saved.settings.zoom]
+  mode = 'day'
+  fingers.clear()
+  steering = null
+  hudRoot.hidden = false
+  show(null)
+}
+
+/** The walking direction for the salaš: keys, the joystick, a gamepad, or a held mouse/finger towards a point. */
+function salasDir(): { x: number; y: number } | null {
+  const thumb = stickFinger()
+  const dir = keyDir() ?? (thumb ? stickDir(thumb.x - thumb.startX, thumb.y - thumb.startY) : null) ?? padMove
+  if (dir) return dir
+  if (steering === null || !pasture) return null
+  const f = fingers.get(steering)
+  if (!f) return null
+  const at = pasture.toScreen(day.shepherd.x, day.shepherd.y, innerWidth, innerHeight, 1)
+  const dx = f.x - at.x
+  const dy = f.y - at.y
+  const d = Math.hypot(dx, dy)
+  return d < 12 ? null : { x: dx / d, y: dy / d }
+}
+
+function reactSalas(events: IdleEvent[]): void {
+  if (!salas) return
+  const s = salas.state
+  for (const e of events) {
+    switch (e.type) {
+      case 'shear':
+        sound.puff()
+        pasture?.woolUp(e.sheep)
+        break
+      case 'milk':
+        sound.woolTick(2)
+        break
+      case 'drop':
+      case 'pick':
+        sound.woolTick(e.type === 'drop' ? 0 : 3)
+        break
+      case 'sold':
+        sound.coin(s.sold.yarn % 8)
+        break
+      case 'cash':
+        for (let i = 0; i < Math.min(6, Math.ceil(e.amount / 10)); i++) setTimeout(() => sound.coin(i), i * 60)
+        buzz(12)
+        break
+      case 'pay':
+        sound.woolTick(1)
+        break
+      case 'bought':
+        sound.bell()
+        buzz([20, 40, 20])
+        if (e.offer === 'dog' || e.offer === 'dairy' || e.offer === 'wheel' || e.offer === 'press') saveSalas()
+        break
+      case 'full':
+        sound.select()
+        break
+      case 'wolfWarn':
+        sound.howl()
+        break
+      case 'wolfGrab':
+        sound.growl()
+        buzz([40, 30, 40])
+        break
+      case 'wolfScared':
+        if (e.by === 'shepherd') {
+          sound.bonk()
+          pasture?.bonk(e.wolf)
+        } else {
+          sound.bark()
+          pasture?.bark(0)
+        }
+        break
+      case 'sheepLost':
+        sound.bleat(0.8)
+        break
+      case 'newSheep':
+        sound.bleat(1.1)
+        break
+      case 'bridge':
+        saveSalas()
+        sound.horn()
+        salas.hud.showEnd(s)
+        break
+    }
+  }
+}
 
 // ---------- Flow ----------
 
@@ -393,6 +551,18 @@ function goTitle(): void {
   mode = 'title'
   hudRoot.hidden = true
   hud = null
+  if (salas) {
+    saveSalas()
+    salas.props?.dispose()
+    salas = null
+    if (pasture) pasture.noPen = false
+  }
+  if (salasGame) {
+    day = createAttract()
+    attractBot = createThumbBot(3)
+    show(titleScreen(null, { continue: null, newGame: () => startSalas(), settings: () => openSettings(goTitle) }))
+    return
+  }
   day = createAttract()
   attractBot = createThumbBot(3)
   const p = saved.progress
@@ -580,7 +750,7 @@ function startLevel(id: number, resumed?: DayState): void {
 
 /** Keeps the day in the save, so closing the tab or quitting loses nothing. */
 function saveDay(): void {
-  if (!day.started || day.result) return
+  if (salas || !day.started || day.result) return
   saved = { ...saved, dayInProgress: snapshotDay(day) }
   persist()
 }
@@ -600,6 +770,7 @@ function pause(): void {
   pinch = null
   steering = null
   saveDay()
+  saveSalas()
   show(
     pauseScreen(playing, {
       resume,
@@ -609,6 +780,11 @@ function pause(): void {
           pause()
         }),
       restart: () => {
+        if (salas) {
+          show(confirmScreen(t('startOver'), t('startOverText'), t('yesStartOver'), () => startSalas(true), pause))
+          mode = 'paused'
+          return
+        }
         saved = { ...saved, dayInProgress: null }
         persist()
         startLevel(playing)
@@ -843,6 +1019,9 @@ const PLAY_DISTANCE = 1.15
 const MAP_PITCH = 0.78
 /** How far up the trail the map is scrolled (0 … 1). */
 let mapAlong = 0
+/** The salaš camera is closer than the herding one: the yard is small and the goods have to read. */
+const SALAS_ZOOM = 0.95
+const SALAS_ZOOM_PORTRAIT = 1.25
 /** Extra zoom-out while a wolf is framed in, eased. */
 let frameZoom = 1
 
@@ -869,6 +1048,13 @@ function cameraGoal(portrait: boolean): { x: number; y: number; zoom: number } {
   // The map: the valley seen from high above, panning from the salaš up to the high pasture with the trail.
   if (mode === 'map') return { x: day.valley.width / 2, y: day.valley.home.y - 40 - mapAlong * (day.valley.home.y - 70), zoom: 3.4 }
   if (mode === 'card') return { x: day.flock.x, y: day.flock.y - 4, zoom: 1 }
+  if (salas) {
+    // The salaš: close on the shepherd, a little ahead so the meadow above him shows.
+    // Between him and the yard (the huts, the stall), so the pads stay in view while he shears in the meadow.
+    const sh = salas.state.day.shepherd
+    const yard = { x: 100, y: 245 }
+    return { x: sh.x + (yard.x - sh.x) * (portrait ? 0.5 : 0.3), y: sh.y + (yard.y - sh.y) * 0.35 - (portrait ? 13 : 6), zoom: portrait ? SALAS_ZOOM_PORTRAIT : SALAS_ZOOM }
+  }
   const sh = day.shepherd
   const flock = day.flock.out > 0 ? day.flock : sh
   // The shepherd sits a little below the middle, so more of the way ahead shows.
@@ -906,6 +1092,19 @@ function frame(now: number): void {
     // The clock is held at the golden hour; the bot only nudges the shepherd now and then.
     day.time = day.length * ATTRACT_HOUR
     advance(day, realDt, (s) => (Math.floor(lastFrame / 6000) % 3 === 0 ? thumbInput(attractBot, s) : NO_INPUT))
+  } else if (mode === 'day' && salas) {
+    promoteHolds()
+    pollPad()
+    drawStick()
+    const run = salas
+    const events = advanceIdle(run.state, realDt, run.bot ? idleBotInput(run.state) : { dir: salasDir() })
+    reactSalas(events)
+    run.props?.react(run.state, events)
+    if (pasture) run.hud.react(run.state, events, pasture, innerWidth, innerHeight)
+    if (run.state.time - run.savedAt > 10) {
+      run.savedAt = run.state.time
+      saveSalas()
+    }
   } else if (mode === 'day') {
     promoteHolds()
     pollPad()
@@ -945,6 +1144,10 @@ function frame(now: number): void {
     const hudStart = performance.now()
     frameCost.renderMs += hudStart - renderStart
     frameCost.drawMs += pasture.drawMs
+    if (salas) {
+      salas.props?.update(salas.state, now / 1000, mode === 'day' ? realDt : 0, reduceMotion())
+      salas.hud.update(salas.state, pasture, innerWidth, innerHeight)
+    }
     if (hud && (mode === 'day' || mode === 'paused' || mode === 'ending' || mode === 'settings')) {
       hud.update(day, pasture, innerWidth, innerHeight, selected)
       // The camera's footprint for the map; the far edge is cut at 70 m, where figures are too small to matter.
@@ -1021,6 +1224,12 @@ async function boot(): Promise<void> {
         /** Shows the lost-lamb banner (captures of the event look). */
         hudEvent: () => hud?.event('lamb', t('lostLamb')),
         quitToTitle: () => goTitle(),
+        /** The salaš: its state, a fresh start, and the salaš bot. */
+        salas: () => salas?.state ?? null,
+        startSalas: (fresh = true) => startSalas(fresh),
+        salasBot: (on: boolean) => {
+          if (salas) salas.bot = on
+        },
         /** Herding: let the herding bot play (it reacts to wolves 1.5 s late, like a person). */
         herdBot: (on: boolean) => {
           herdAutoplay = on

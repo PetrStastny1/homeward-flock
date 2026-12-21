@@ -1,5 +1,15 @@
 # Status: Homeward Flock
 
+## idle (branch `idle`, from `herd`, Dec 21 2026): the salaš, arcade idle
+
+Petr found herding boring too; the designer's third review (/home/claude/research/pastyr-designer-3.md) proposed an arcade-idle salaš, Petr: "udělej jen jednu dvě úrovně, ale kompletní i graficky". This is the game now: the title's Play starts the salaš; `?levels` plays the herding levels, `?grazing` the grazing chapter.
+
+- **Loop (`src/game/logic/idle.ts`):** the shepherd walks (joystick, keys, a held mouse or finger); a sheep with a full fleece is shorn as he passes (fleece regrows in 12 s), a full udder milked once the dairy stands; goods go on his back (basket 4 → 7 → 10 → 14). Wool to the spinning hut's pad (west of the yard) → yarn on its other pad; milk to the dairy (east) → cheese. Goods to the stall in the middle of the yard; villagers come up from the village below, queue and buy (yarn 7, cheese 16), the coins pile on the counter's cash pad. Rings on the ground take the coins while he stands in them: +2 sheep (×7), basket (×3), faster wheel (×2), guard dog, the dairy (zone 2), then a new meadow +3 sheep, faster press (×2), a helper who carries the made goods to the stall, and the bridge (700, the end of the prototype: a card, then play on). Wolves every 40–60 s (pairs once the dairy stands): 2.5 s at the forest edge, then a run at the nearest sheep, which they drag off; he (4.2 m) or the dog takes it back. A guide arrow shows the first loop. Saved to localStorage (`homeward-flock.salas.v1`) every 10 s, on pause and on hiding the tab.
+- **Look:** the old pen's trodden ground is the yard (its fences removed in the salaš); props in `src/game/render3d/idleProps.ts` (huts, stall with a folk awning, pads, goods on his back and in piles, goods flying between them, coin stacks, rings, villagers, the helper, the guide arrow, tufts over ready sheep). HUD in `src/ui/idleHud.ts` (purse, basket, flock; ring labels with the price left; pad badges; floating +coins and notes; wolf edge markers; the end card).
+- **Economy (`node tools/idle-economy.ts [min] [seed]`, the salaš bot `idlebot.ts`):** first ring at 0:21, dairy at ~11 min, bridge at ~22 min; a person is slower (estimate 25–35 min for both zones).
+- **Not done:** sound is reused from the herding game; no offline earnings, no daily orders, no next valley; the old title "Continue" is not shown (Play resumes the saved salaš).
+
+
 ## herd (branch `herd`, from `painted` c44d42f, Dec 21 2026): herding instead of grazing
 
 Petr after playing painted: boring after two days ("pastýř chodí a pase ovce"); the critic (/home/claude/research/pastyr-kritik-2.md) agreed. Petr chose: build it on herding, start right on the pasture, wolves really steal sheep unless he steps in.
