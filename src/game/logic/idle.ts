@@ -1,20 +1,28 @@
 import { SHEPHERD_SPEED, STEP } from './config.ts'
 import { createDay, type DayState, type Dog, type Sheep, type Wolf } from './day.ts'
+import type { Rect } from './level.ts'
 import { seeded, type Rng } from './rng.ts'
 import { pushOut } from './valley.ts'
-import type { Rect } from './level.ts'
 import type { Vec } from './vec.ts'
 
 /**
- * "Salaš" (Dec 2026, the designer's third review): an arcade-idle salaš. The shepherd walks among his sheep;
- * a sheep with a full fleece is shorn as he passes, a full udder milked. He carries the bales to the spinning
- * wheel and the milk to the dairy, carries the yarn and the cheese to the stall, where villagers buy them and
- * leave the coins on the counter. Coins pay for rings on the ground: more sheep, a bigger basket, a faster
- * wheel, the dog, the dairy, a second meadow, a helper, and the bridge to the next valley. Wolves come out of the
- * forest and drive a sheep off; he (or the dog) has to get there first.
+ * "Salaš" (Dec 2026), second pass after Petr played the first: an arcade-idle salaš in the spirit of the
+ * survival city builders (Kingshot: a joystick hero who auto-attacks what comes in range, waves of enemies on a
+ * timer, something to build or upgrade every few seconds, a quest line that says what to do next).
  *
- * Pure and deterministic like the rest of the logic: the time comes in fixed steps, randomness from the seed.
- * The valley, the sheep, the shepherd, the dog and the wolves live in a DayState, so the pasture draws them.
+ * The sheep live in a paddock beside the yard; the ones with a full fleece come to the shearing spot, where
+ * the shepherd shears them as he stands there. He carries the bales to the spinning hut, the yarn to the stall,
+ * where villagers buy it and leave the coins on the counter. Coins pay for the rings on the ground: more sheep,
+ * a bigger basket, a faster wheel, a bigger stall, a stronger crook, the fence, two watchtowers, the dogs, the
+ * dairy (milk → cheese), a faster press, a helper, and the bridge (the end of the prototype).
+ *
+ * Wolves come in waves on a clock. A wolf runs to the paddock, works at the fence for a while (longer with a
+ * better fence), gets in and drives a sheep off to the forest. Nobody is hurt: the shepherd's crook (he swings
+ * on his own at a wolf in reach), the towers' torches and the dogs wear down its nerve, and at zero it runs off
+ * and lets the sheep go. A wave driven off pays a reward.
+ *
+ * Pure and deterministic like the rest of the logic; the valley, the sheep, the shepherd, the dogs and the
+ * wolves live in a DayState, so the pasture draws them.
  */
 
 export type ItemKind = 'wool' | 'yarn' | 'milk' | 'cheese'
@@ -22,16 +30,13 @@ export type Product = 'yarn' | 'cheese'
 
 export interface Station {
   id: 'wheel' | 'press'
-  /** Where he drops the raw goods, and where the made goods pile up. */
   input: Vec
   output: Vec
   from: ItemKind
   to: Product
-  /** Raw goods waiting, made goods ready, progress of the one in work (0 … 1). */
   queue: number
   ready: number
   progress: number
-  /** Seconds per piece. */
   seconds: number
   built: boolean
 }
@@ -47,26 +52,20 @@ export interface Customer {
   want: Product
   count: number
   got: number
-  /** Queue place at the counter. */
   slot: number
-  /** Look (shirt colour, hat). */
   look: number
   timer: number
-  /** Past the corner of the pen (on the way in, or on the way out). */
   turned: boolean
-  /** Seconds at the front of the queue without what it wants. */
   patience: number
 }
 
-export type OfferId = 'sheep' | 'basket' | 'wheel' | 'dog' | 'dairy' | 'meadow' | 'press' | 'helper' | 'bridge'
+export type OfferId = 'sheep' | 'basket' | 'wheel' | 'crook' | 'fence' | 'towerW' | 'stall' | 'dog' | 'towerE' | 'dairy' | 'press' | 'helper' | 'bridge'
 
 export interface Offer {
   id: OfferId
   at: Vec
-  /** Bought so far (the price of the next one is prices[level]). */
   level: number
   prices: readonly number[]
-  /** Coins already paid towards the next one (he stands in the ring, the coins drain in). */
   paid: number
 }
 
@@ -75,9 +74,19 @@ export interface Helper {
   y: number
   heading: number
   carry: Product[]
-  /** Where it is walking: a station's output, or the stall. */
   goal: 'pick' | 'drop'
   target: number
+}
+
+export type QuestKind = 'shear' | 'spin' | 'pickYarn' | 'sell' | 'cash' | 'buy' | 'wave' | 'sold'
+
+export interface Quest {
+  kind: QuestKind
+  /** For 'buy': which ring. */
+  offer?: OfferId
+  goal: number
+  progress: number
+  reward: number
 }
 
 export type IdleEvent =
@@ -91,16 +100,26 @@ export type IdleEvent =
   | { type: 'pay'; offer: OfferId }
   | { type: 'bought'; offer: OfferId; level: number }
   | { type: 'full' }
+  | { type: 'waveSoon'; wave: number }
+  | { type: 'waveStart'; wave: number; wolves: number }
+  | { type: 'waveCleared'; wave: number; reward: number }
   | { type: 'wolfWarn'; wolf: number }
   | { type: 'wolfGrab'; wolf: number; sheep: number }
-  | { type: 'wolfScared'; wolf: number; by: 'shepherd' | 'dog' }
+  | { type: 'hit'; wolf: number; by: 'shepherd' | 'dog' | 'tower'; tower?: number }
+  | { type: 'wolfScared'; wolf: number; by: 'shepherd' | 'dog' | 'tower' }
   | { type: 'sheepLost'; sheep: number }
   | { type: 'newSheep'; sheep: number }
+  | { type: 'questDone'; quest: Quest }
   | { type: 'bridge' }
 
 export interface IdleInput {
-  /** Walking direction (keys, joystick, pad); length ≤ 1. */
   dir: Vec | null
+}
+
+export interface Tower {
+  at: Vec
+  level: number
+  cooldown: number
 }
 
 export interface IdleState {
@@ -110,93 +129,129 @@ export interface IdleState {
   coins: number
   carry: ItemKind[]
   basket: number
-  meadows: Rect[]
   stations: Station[]
-  stall: { drop: Vec; counter: Vec; cash: Vec; stock: Record<Product, number>; coins: number }
+  stall: { drop: Vec; counter: Vec; cash: Vec; stock: Record<Product, number>; coins: number; level: number }
   customers: Customer[]
   offers: Offer[]
   helper: Helper | null
   nextCustomer: number
-  nextWolf: number
-  /** Cooldowns so goods move one at a time, visibly. */
   handCooldown: number
-  /** The bridge was bought: the prototype's end (the next valley comes later). */
+  /** Crook tier and the swing's cooldown. */
+  crook: { level: number; cooldown: number }
+  /** Fence tier (see FENCE_SECONDS). */
+  fence: number
+  towers: Tower[]
+  /** Wolves' nerve (by wolf id) and how long each has worked at the fence. */
+  nerve: number[]
+  breach: number[]
+  wave: { n: number; next: number; active: boolean; reward: number; warned: boolean }
+  quests: Quest[]
+  questIndex: number
   bridge: boolean
-  /** Totals for the end card. */
   sold: Record<Product, number>
   lost: number
   rand: Rng
   customerIds: number
+  /** Anything bought at all (the order the rings appear in). */
+  purchases: number
 }
 
-/** Seconds a fleece takes to grow back, an udder to fill. */
-export const WOOL_SECONDS = 12
-export const MILK_SECONDS = 11
+export const WOOL_SECONDS = 10
+export const MILK_SECONDS = 9
 export const PRICE: Record<Product, number> = { yarn: 7, cheese: 16 }
-/** Reach for shearing and milking, for a pad, for a ring. */
-const SHEAR_REACH = 2.4
 const PAD_REACH = 2.6
 const RING_REACH = 2.2
-const HAND_SECONDS = 0.11
-const WALK = SHEPHERD_SPEED * 1.1
-/** Coins a ring takes per second while he stands in it (a big price still fills in about a second and a half). */
-const PAY_RATE = (price: number) => Math.max(25, price / 1.4)
+const HAND_SECONDS = 0.1
+const SHEAR_SECONDS = 0.28
+const WALK = SHEPHERD_SPEED * 1.15
+const PAY_RATE = (price: number) => Math.max(30, price / 1.2)
 const CUSTOMER_SPEED = 3.8
-const WOLF_RUN = 7.2
+const WOLF_RUN = 6.6
 const WOLF_DRAG = 3
-const WOLF_WARN = 2.5
-const WOLF_SCARE = 4.2
+const WOLF_WARN = 1.5
 const DOG_RUN = 10
-const DOG_SCARE = 3.5
 
-const meadow1: Rect = { x0: 74, y0: 200, x1: 126, y1: 233 }
-const meadow2: Rect = { x0: 129, y0: 198, x1: 151, y1: 233 }
-/** Where he may walk: round the salaš, the meadows and the stall. */
-export const YARD: Rect = { x0: 58, y0: 186, x1: 153, y1: 258 }
-/** Villagers come up the cart track from the village below the yard, and leave the same way. */
+/** The paddock: sheep stay in it; the shearing spot is in the middle of its south side, by the yard. */
+export const PADDOCK: Rect = { x0: 82, y0: 212, x1: 118, y1: 234 }
+export const PADDOCK_2: Rect = { x0: 120, y0: 212, x1: 146, y1: 234 }
+export const SHEAR_SPOT: Vec = { x: 100, y: 237 }
+/** Where he may walk: the yard, round the paddock, up to the forest edge. */
+export const YARD: Rect = { x0: 62, y0: 192, x1: 150, y1: 258 }
 const VILLAGE_GATE: Vec = { x: 100, y: 266 }
 const VILLAGE_TURN: Vec = { x: 107, y: 257 }
 
-/**
- * The salaš yard is the trodden ground where the pen used to be: the open spinning hut on its west side, the
- * dairy on its east side (their pads face the yard), the stall in the middle, the meadow above it.
- */
 export const WHEEL_HUT: Rect = { x0: 79.5, y0: 239.5, x1: 86.5, y1: 246.5 }
 export const DAIRY_HUT: Rect = { x0: 113.5, y0: 239.5, x1: 120.5, y1: 246.5 }
 export const STALL: Rect = { x0: 97.6, y0: 246.6, x1: 102.4, y1: 249.4 }
+/** The towers stand north of the paddock, where the wolves come from; their rings are just south of them. */
+export const TOWER_SPOTS: readonly Vec[] = [
+  { x: 79, y: 207 },
+  { x: 121, y: 207 },
+]
 
 export const OFFER_SPOTS: Record<OfferId, Vec> = {
-  sheep: { x: 93, y: 236.6 },
-  basket: { x: 107, y: 236.6 },
-  wheel: { x: 83, y: 251.5 },
-  dog: { x: 126.5, y: 238 },
+  sheep: { x: 93, y: 238.4 },
+  basket: { x: 107, y: 238.4 },
+  wheel: { x: 76.5, y: 250.5 },
+  crook: { x: 70, y: 238 },
+  fence: { x: 100, y: 207.5 },
+  towerW: { x: 79, y: 202.5 },
+  stall: { x: 93, y: 253.5 },
+  dog: { x: 130, y: 238 },
+  towerE: { x: 121, y: 202.5 },
   dairy: { x: 117, y: 243 },
-  meadow: { x: 140, y: 214 },
-  press: { x: 117, y: 251.5 },
-  helper: { x: 90, y: 255.5 },
-  bridge: { x: 100, y: 191 },
+  press: { x: 123.5, y: 250.5 },
+  helper: { x: 87, y: 256 },
+  bridge: { x: 100, y: 197 },
 }
 
 const PRICES: Record<OfferId, readonly number[]> = {
-  sheep: [15, 30, 50, 75, 105, 140, 190],
-  basket: [40, 110, 240],
-  wheel: [50, 140],
-  dog: [120],
-  dairy: [150],
-  meadow: [160],
-  press: [150, 300],
-  helper: [320],
-  bridge: [700],
+  sheep: [12, 22, 35, 50, 70, 95, 125, 160, 200, 250],
+  basket: [25, 70, 160],
+  wheel: [35, 90, 200],
+  crook: [30, 90, 200],
+  fence: [40, 110, 240],
+  towerW: [60, 160],
+  stall: [55, 150],
+  dog: [110, 260],
+  towerE: [100, 220],
+  dairy: [200],
+  press: [120, 260],
+  helper: [300],
+  bridge: [800],
 }
 
-/** Rings that appear once the dairy stands (the rest show from the start). */
-const ZONE_2: readonly OfferId[] = ['meadow', 'press', 'helper', 'bridge']
-
+/** When each ring shows: some from the start, others once the quests or the first wave bring them in. */
 export function offerVisible(state: IdleState, o: Offer): boolean {
   if (o.level >= o.prices.length) return false
-  if (ZONE_2.includes(o.id)) return state.stations[1].built
-  return true
+  const sold = state.sold.yarn + state.sold.cheese
+  const dairy = state.stations[1].built
+  switch (o.id) {
+    case 'sheep':
+      return sold > 0
+    case 'basket':
+    case 'wheel':
+      return state.purchases >= 1
+    case 'crook':
+    case 'fence':
+    case 'towerW':
+      return state.purchases >= 2 || state.wave.n >= 1
+    case 'stall':
+    case 'dog':
+    case 'towerE':
+      return state.wave.n >= 1
+    case 'dairy':
+      return state.purchases >= 9
+    case 'press':
+    case 'helper':
+    case 'bridge':
+      return dairy
+  }
 }
+
+/** Seconds before the first wave (the clock runs once the loop is learnt), and between waves. */
+const FIRST_WAVE = 50
+const WAVE_GAP = 80
 
 export interface IdleSave {
   coins: number
@@ -205,6 +260,39 @@ export interface IdleSave {
   sold: Record<Product, number>
   lost: number
   bridge: boolean
+  wave?: number
+  quest?: number
+}
+
+/** The quest line: the first ones teach the loop, the rest keep a next step in view. */
+function makeQuests(): Quest[] {
+  const q = (kind: QuestKind, goal: number, reward: number, offer?: OfferId): Quest => ({ kind, goal, progress: 0, reward, offer })
+  return [
+    q('shear', 3, 0),
+    q('spin', 3, 0),
+    q('pickYarn', 3, 0),
+    q('sell', 3, 0),
+    q('cash', 1, 5),
+    q('buy', 1, 5, 'sheep'),
+    q('buy', 1, 10, 'basket'),
+    q('buy', 1, 10, 'crook'),
+    q('wave', 1, 20),
+    q('buy', 1, 15, 'towerW'),
+    q('buy', 1, 15, 'fence'),
+    q('sold', 40, 30),
+    q('buy', 1, 20, 'dog'),
+    q('buy', 1, 20, 'stall'),
+    q('wave', 3, 40),
+    q('buy', 1, 30, 'dairy'),
+    q('sold', 120, 60),
+    q('buy', 1, 40, 'helper'),
+    q('wave', 6, 80),
+    q('buy', 1, 0, 'bridge'),
+  ]
+}
+
+export function currentQuest(state: IdleState): Quest | null {
+  return state.quests[state.questIndex] ?? null
 }
 
 export function createIdle(seed = 7, save?: IdleSave): IdleState {
@@ -213,15 +301,12 @@ export function createIdle(seed = 7, save?: IdleSave): IdleState {
   day.time = day.length * 0.38
   day.wolves = []
   day.lambs = []
-  // The yard and the meadows are open grass: no rocks or groves in the way of the pads and the rings.
   const clear = { x0: YARD.x0 - 2, y0: YARD.y0 - 2, x1: YARD.x1 + 2, y1: YARD.y1 + 2 }
   day.valley.rocks = day.valley.rocks.filter((r) => !inside(clear, r.x, r.y, -r.r))
   day.valley.trees = day.valley.trees.filter((t) => !inside(clear, t.x, t.y, -t.r))
-  // No pen any more: its trodden ground is the yard.
   day.valley.fences = []
-  // The salaš and his first three sheep in the meadow in front of it.
-  day.shepherd.x = 100
-  day.shepherd.y = 234
+  day.shepherd.x = SHEAR_SPOT.x
+  day.shepherd.y = SHEAR_SPOT.y + 2.5
   day.shepherd.heading = -Math.PI / 2
   const rand = seeded(seed * 31 + 5)
   const state: IdleState = {
@@ -231,27 +316,34 @@ export function createIdle(seed = 7, save?: IdleSave): IdleState {
     coins: 0,
     carry: [],
     basket: 4,
-    meadows: [meadow1],
     stations: [
-      { id: 'wheel', input: { x: 89.6, y: 240.4 }, output: { x: 89.6, y: 246.4 }, from: 'wool', to: 'yarn', queue: 0, ready: 0, progress: 0, seconds: 1.2, built: true },
-      { id: 'press', input: { x: 110.4, y: 240.4 }, output: { x: 110.4, y: 246.4 }, from: 'milk', to: 'cheese', queue: 0, ready: 0, progress: 0, seconds: 1.8, built: false },
+      { id: 'wheel', input: { x: 89.6, y: 240.4 }, output: { x: 89.6, y: 246.4 }, from: 'wool', to: 'yarn', queue: 0, ready: 0, progress: 0, seconds: 1, built: true },
+      { id: 'press', input: { x: 110.4, y: 240.4 }, output: { x: 110.4, y: 246.4 }, from: 'milk', to: 'cheese', queue: 0, ready: 0, progress: 0, seconds: 1.6, built: false },
     ],
-    stall: { drop: { x: 96.8, y: 243.6 }, counter: { x: 100, y: 248 }, cash: { x: 103.2, y: 243.6 }, stock: { yarn: 0, cheese: 0 }, coins: 0 },
+    stall: { drop: { x: 96.8, y: 243.6 }, counter: { x: 100, y: 248 }, cash: { x: 103.2, y: 243.6 }, stock: { yarn: 0, cheese: 0 }, coins: 0, level: 0 },
     customers: [],
     offers: (Object.keys(PRICES) as OfferId[]).map((id) => ({ id, at: OFFER_SPOTS[id], level: 0, prices: PRICES[id], paid: 0 })),
     helper: null,
     nextCustomer: 1,
-    nextWolf: 75,
     handCooldown: 0,
+    crook: { level: 0, cooldown: 0 },
+    fence: 0,
+    towers: [],
+    nerve: [],
+    breach: [],
+    wave: { n: 0, next: FIRST_WAVE, active: false, reward: 0, warned: false },
+    quests: makeQuests(),
+    questIndex: 0,
     bridge: false,
     sold: { yarn: 0, cheese: 0 },
     lost: 0,
     rand,
     customerIds: 0,
+    purchases: 0,
   }
   day.sheep = []
   day.dogs = []
-  for (let i = 0; i < 4; i++) addSheep(state, i < 3 ? 1 : 0.6)
+  for (let i = 0; i < 4; i++) addSheep(state, i < 3 ? 1 : 0.5)
   if (save) {
     state.coins = save.coins
     state.sold = { ...save.sold }
@@ -261,8 +353,11 @@ export function createIdle(seed = 7, save?: IdleSave): IdleState {
       const n = Math.min(o.prices.length, save.levels[o.id] ?? 0)
       for (let k = 0; k < n; k++) apply(state, o.id, k, [], true)
       o.level = n
+      state.purchases += n
     }
-    while (state.day.sheep.filter((s) => s.state !== 'gone').length < save.sheep) addSheep(state, state.rand())
+    while (alive(state).length < save.sheep) addSheep(state, state.rand())
+    state.wave.n = save.wave ?? 0
+    state.questIndex = Math.min(state.quests.length, save.quest ?? 0)
   }
   return state
 }
@@ -270,7 +365,7 @@ export function createIdle(seed = 7, save?: IdleSave): IdleState {
 export function toSave(state: IdleState): IdleSave {
   const levels: Partial<Record<OfferId, number>> = {}
   for (const o of state.offers) levels[o.id] = o.level
-  return { coins: Math.floor(state.coins), levels, sheep: alive(state).length, sold: { ...state.sold }, lost: state.lost, bridge: state.bridge }
+  return { coins: Math.floor(state.coins), levels, sheep: alive(state).length, sold: { ...state.sold }, lost: state.lost, bridge: state.bridge, wave: state.wave.n, quest: state.questIndex }
 }
 
 function alive(state: IdleState): Sheep[] {
@@ -281,14 +376,19 @@ function inside(r: Rect, x: number, y: number, pad = 0): boolean {
   return x > r.x0 + pad && x < r.x1 - pad && y > r.y0 + pad && y < r.y1 - pad
 }
 
+/** The paddocks the sheep may graze in (the second one comes with the dairy). */
+export function paddocks(state: IdleState): Rect[] {
+  return state.stations[1].built ? [PADDOCK, PADDOCK_2] : [PADDOCK]
+}
+
 function addSheep(state: IdleState, wool: number, events?: IdleEvent[]): Sheep {
-  const m = state.meadows[state.meadows.length - 1]
+  const all = paddocks(state)
+  const m = all[state.day.sheep.length % all.length]
   const id = state.day.sheep.length
   const s: Sheep = {
     id,
-    // New sheep trot in from the wood at the meadow's top edge.
-    x: m.x0 + 4 + state.rand() * (m.x1 - m.x0 - 8),
-    y: events ? m.y0 + 1 : m.y0 + 4 + state.rand() * (m.y1 - m.y0 - 8),
+    x: m.x0 + 3 + state.rand() * (m.x1 - m.x0 - 6),
+    y: events ? m.y0 + 1.5 : m.y0 + 3 + state.rand() * (m.y1 - m.y0 - 8),
     vx: 0,
     vy: 0,
     heading: Math.PI / 2,
@@ -328,16 +428,21 @@ export function stepIdle(state: IdleState, input: IdleInput, events: IdleEvent[]
   state.day.time += dt * 0.02
   if (state.day.time > state.day.length * 0.62) state.day.time = state.day.length * 0.38
   state.handCooldown = Math.max(0, state.handCooldown - dt)
+  const before = events.length
   moveShepherd(state, input, dt)
   stepSheep(state, dt)
-  shearAndMilk(state, events)
+  shear(state, events)
   pads(state, events)
   stations(state, dt, events)
   stepCustomers(state, dt, events)
   rings(state, dt, events)
   stepHelper(state, dt)
+  stepWaves(state, dt, events)
   stepWolves(state, dt, events)
-  stepDog(state, dt, events)
+  crook(state, dt, events)
+  stepTowers(state, dt, events)
+  stepDogs(state, dt, events)
+  quests(state, events, before)
 }
 
 function moveShepherd(state: IdleState, input: IdleInput, dt: number): void {
@@ -359,16 +464,14 @@ function moveShepherd(state: IdleState, input: IdleInput, dt: number): void {
   for (const b of buildingBoxes(state)) pushBox(s, b, 0.6)
   s.x = Math.min(YARD.x1, Math.max(YARD.x0, s.x))
   s.y = Math.min(YARD.y1, Math.max(YARD.y0, s.y))
-  if (Math.hypot(s.vx, s.vy) > 0.3) s.heading = Math.atan2(s.vy, s.vx)
+  s.swing = Math.max(0, s.swing - dt)
+  if (Math.hypot(s.vx, s.vy) > 0.3 && s.swing === 0) s.heading = Math.atan2(s.vy, s.vx)
 }
 
-/** The wool shed, the dairy and the stall stand in the way (their footprints). */
 export function buildingBoxes(state: IdleState): Rect[] {
-  const boxes: Rect[] = [
-    WHEEL_HUT,
-    STALL,
-  ]
+  const boxes: Rect[] = [WHEEL_HUT, STALL]
   if (state.stations[1].built) boxes.push(DAIRY_HUT)
+  for (const t of state.towers) boxes.push({ x0: t.at.x - 1.3, y0: t.at.y - 1.3, x1: t.at.x + 1.3, y1: t.at.y + 1.3 })
   return boxes
 }
 
@@ -383,7 +486,6 @@ function pushBox(b: Vec, r: Rect, radius: number): void {
       b.x = cx + (dx / d) * radius
       b.y = cy + (dy / d) * radius
     } else {
-      // Inside: out through the nearest side.
       const opts = [b.x - r.x0, r.x1 - b.x, b.y - r.y0, r.y1 - b.y]
       const i = opts.indexOf(Math.min(...opts))
       if (i === 0) b.x = r.x0 - radius
@@ -394,117 +496,111 @@ function pushBox(b: Vec, r: Rect, radius: number): void {
   }
 }
 
+/** Ready to shear (or milk, once the dairy stands). */
+export function ready(state: IdleState, s: Sheep): boolean {
+  return s.state === 'out' && (s.wool >= 1 || (state.stations[1].built && s.milk >= 1))
+}
+
 function stepSheep(state: IdleState, dt: number): void {
   const { day } = state
-  const sh = day.shepherd
   const dairy = state.stations[1].built
+  const pens = paddocks(state)
+  let queue = 0
   for (const s of day.sheep) {
-    if (s.state === 'gone') continue
-    if (s.state === 'bolting') continue // a wolf drives it (stepWolves)
+    if (s.state === 'gone' || s.state === 'bolting') continue
     s.wool = Math.min(1, s.wool + dt / WOOL_SECONDS)
     if (dairy) s.milk = Math.min(1, s.milk + dt / MILK_SECONDS)
-    // Grazing walk: a slow wander that turns now and then, kept apart and inside its meadow.
-    s.wander += (state.rand() - 0.5) * dt * 1.4
-    let wantX = Math.cos(s.wander) * 0.55
-    let wantY = Math.sin(s.wander) * 0.55
+    let wantX = 0
+    let wantY = 0
+    let max = 1.2
+    if (ready(state, s)) {
+      // To the shearing spot, crowding along the fence beside it.
+      const slot = queue++
+      const tx = SHEAR_SPOT.x + ((slot % 5) - 2) * 1.6
+      const ty = PADDOCK.y1 - 1.4 - Math.floor(slot / 5) * 1.6
+      wantX = (tx - s.x) * 1.4
+      wantY = (ty - s.y) * 1.4
+      max = 3.4
+    } else {
+      s.wander += (state.rand() - 0.5) * dt * 1.4
+      wantX = Math.cos(s.wander) * 0.5
+      wantY = Math.sin(s.wander) * 0.5
+      // Shorn sheep drift back up the paddock to graze.
+      if (s.y > PADDOCK.y1 - 6) wantY -= 0.9
+    }
     for (const o of day.sheep) {
       if (o === s || o.state === 'gone') continue
       const dx = s.x - o.x
       const dy = s.y - o.y
       const d = Math.hypot(dx, dy)
-      if (d < 2.2 && d > 1e-6) {
-        wantX += (dx / d) * (2.2 - d) * 2
-        wantY += (dy / d) * (2.2 - d) * 2
+      if (d < 1.9 && d > 1e-6) {
+        wantX += (dx / d) * (1.9 - d) * 2.4
+        wantY += (dy / d) * (1.9 - d) * 2.4
       }
     }
-    // A step aside for him, so he can walk through the flock.
-    const ax = s.x - sh.x
-    const ay = s.y - sh.y
-    const ad = Math.hypot(ax, ay)
-    if (ad < 1.8 && ad > 1e-6) {
-      wantX += (ax / ad) * 2.5
-      wantY += (ay / ad) * 2.5
-    }
-    // A wolf about: they bunch away from it.
     for (const w of day.wolves) {
       if (w.state !== 'stalking' && w.state !== 'herding') continue
       const dx = s.x - w.x
       const dy = s.y - w.y
       const d = Math.hypot(dx, dy)
-      if (d < 8 && d > 1e-6) {
-        wantX += (dx / d) * (8 - d) * 0.6
-        wantY += (dy / d) * (8 - d) * 0.6
+      if (d < 7 && d > 1e-6) {
+        wantX += (dx / d) * (7 - d) * 0.9
+        wantY += (dy / d) * (7 - d) * 0.9
+        max = 3.6
       }
     }
-    const m = state.meadows.find((r) => inside(r, s.x, s.y)) ?? nearestMeadow(state, s)
-    if (s.x < m.x0 + 1.5) wantX += 1.5
-    if (s.x > m.x1 - 1.5) wantX -= 1.5
-    if (s.y < m.y0 + 1.5) wantY += 1.5
-    if (s.y > m.y1 - 1.5) wantY -= 1.5
-    if (!inside(m, s.x, s.y)) {
-      const dx = (m.x0 + m.x1) / 2 - s.x
-      const dy = (m.y0 + m.y1) / 2 - s.y
-      const d = Math.hypot(dx, dy) || 1
-      wantX += (dx / d) * 2.4
-      wantY += (dy / d) * 2.4
-    }
-    const k = Math.min(1, 3 * dt)
+    const k = Math.min(1, 3.5 * dt)
     s.vx += (wantX - s.vx) * k
     s.vy += (wantY - s.vy) * k
     const v = Math.hypot(s.vx, s.vy)
-    if (v > 3) {
-      s.vx *= 3 / v
-      s.vy *= 3 / v
+    if (v > max) {
+      s.vx *= max / v
+      s.vy *= max / v
     }
     s.x += s.vx * dt
     s.y += s.vy * dt
-    pushOut(day.valley, s, 0.7, false)
-    s.grazing = v < 0.7
+    // Inside the fence: the two paddocks join through a gap, so they count as one while it stands.
+    const x0 = pens[0].x0
+    const x1 = pens[pens.length - 1].x1
+    s.x = Math.min(x1 - 0.8, Math.max(x0 + 0.8, s.x))
+    s.y = Math.min(PADDOCK.y1 - 0.8, Math.max(PADDOCK.y0 + 0.8, s.y))
+    s.grazing = !ready(state, s) && v < 0.6
     if (v > 0.25) s.heading = Math.atan2(s.vy, s.vx)
   }
-  day.flock = { x: (meadow1.x0 + meadow1.x1) / 2, y: (meadow1.y0 + meadow1.y1) / 2, spread: 10, out: alive(state).length }
+  day.flock = { x: (PADDOCK.x0 + PADDOCK.x1) / 2, y: (PADDOCK.y0 + PADDOCK.y1) / 2, spread: 10, out: alive(state).length }
 }
 
-function nearestMeadow(state: IdleState, p: Vec): Rect {
-  let best = state.meadows[0]
-  let bd = Infinity
-  for (const m of state.meadows) {
-    const d = Math.hypot((m.x0 + m.x1) / 2 - p.x, (m.y0 + m.y1) / 2 - p.y)
-    if (d < bd) {
-      bd = d
-      best = m
-    }
-  }
-  return best
-}
-
-function shearAndMilk(state: IdleState, events: IdleEvent[]): void {
+/** He stands at the shearing spot: the sheep waiting at the fence are shorn (and milked) one after another. */
+function shear(state: IdleState, events: IdleEvent[]): void {
   if (state.handCooldown > 0) return
   const sh = state.day.shepherd
+  if (Math.hypot(sh.x - SHEAR_SPOT.x, sh.y - SHEAR_SPOT.y) > PAD_REACH + 0.6) return
+  let best: Sheep | null = null
+  let bd = 7
   for (const s of state.day.sheep) {
-    if (s.state !== 'out') continue
-    if (Math.hypot(s.x - sh.x, s.y - sh.y) > SHEAR_REACH) continue
-    const room = state.carry.length < state.basket
-    if (s.wool >= 1 && room) {
-      s.wool = 0
-      state.carry.push('wool')
-      state.handCooldown = HAND_SECONDS * 2
-      events.push({ type: 'shear', sheep: s.id })
-      return
-    }
-    if (s.milk >= 1 && room) {
-      s.milk = 0
-      state.carry.push('milk')
-      state.handCooldown = HAND_SECONDS * 2
-      events.push({ type: 'milk', sheep: s.id })
-      return
-    }
-    if (!room && (s.wool >= 1 || s.milk >= 1) && state.handCooldown === 0) {
-      state.handCooldown = 1.2
-      events.push({ type: 'full' })
-      return
+    if (!ready(state, s)) continue
+    const d = Math.hypot(s.x - SHEAR_SPOT.x, s.y - SHEAR_SPOT.y)
+    if (d < bd) {
+      bd = d
+      best = s
     }
   }
+  if (!best) return
+  if (state.carry.length >= state.basket) {
+    state.handCooldown = 1.2
+    events.push({ type: 'full' })
+    return
+  }
+  if (best.wool >= 1) {
+    best.wool = 0
+    state.carry.push('wool')
+    events.push({ type: 'shear', sheep: best.id })
+  } else {
+    best.milk = 0
+    state.carry.push('milk')
+    events.push({ type: 'milk', sheep: best.id })
+  }
+  state.handCooldown = SHEAR_SECONDS
 }
 
 function near(a: Vec, b: Vec, r: number): boolean {
@@ -555,8 +651,7 @@ function pads(state: IdleState, events: IdleEvent[]): void {
   }
 }
 
-/** Made goods a station's pad holds before it stops. */
-export const READY_CAP = 12
+export const READY_CAP = 15
 
 function stations(state: IdleState, dt: number, events: IdleEvent[]): void {
   state.stations.forEach((st, i) => {
@@ -572,7 +667,6 @@ function stations(state: IdleState, dt: number, events: IdleEvent[]): void {
 }
 
 function slotSpot(state: IdleState, slot: number): Vec {
-  // The queue runs from the counter down the track towards the village.
   return { x: state.stall.counter.x + 0.4 + slot * 1.7, y: state.stall.counter.y + 3.4 + slot * 1.2 }
 }
 
@@ -581,12 +675,12 @@ function stepCustomers(state: IdleState, dt: number, events: IdleEvent[]): void 
   state.nextCustomer -= dt
   const waiting = state.customers.filter((c) => c.state !== 'leaving').length
   if (state.nextCustomer <= 0 && waiting < 6) {
-    state.nextCustomer = 1.2 + state.rand() * 1.2
+    state.nextCustomer = (1.1 + state.rand() * 1.1) / (1 + state.stall.level * 0.35)
     const want: Product = dairy && state.rand() < 0.45 ? 'cheese' : 'yarn'
     const used = new Set(state.customers.filter((c) => c.state !== 'leaving').map((c) => c.slot))
     let slot = 0
     while (used.has(slot)) slot++
-    state.customers.push({ id: state.customerIds++, x: VILLAGE_GATE.x + (state.rand() - 0.5) * 2, y: VILLAGE_GATE.y, heading: Math.PI, state: 'coming', want, count: 1 + Math.floor(state.rand() * (want === 'cheese' ? 3 : 4)), got: 0, slot, look: Math.floor(state.rand() * 6), timer: 0, turned: false, patience: 0 })
+    state.customers.push({ id: state.customerIds++, x: VILLAGE_GATE.x + (state.rand() - 0.5) * 2, y: VILLAGE_GATE.y, heading: -Math.PI / 2, state: 'coming', want, count: 1 + Math.floor(state.rand() * (want === 'cheese' ? 3 : 4)), got: 0, slot, look: Math.floor(state.rand() * 6), timer: 0, turned: false, patience: 0 })
   }
   for (const c of state.customers) {
     const goal = !c.turned ? VILLAGE_TURN : c.state === 'leaving' ? VILLAGE_GATE : slotSpot(state, c.slot)
@@ -600,14 +694,12 @@ function stepCustomers(state: IdleState, dt: number, events: IdleEvent[]): void 
       c.y += (dy / d) * v * dt
       c.heading = Math.atan2(dy, dx)
     }
-    if (c.state === 'coming' && d < 0.3) {
+    if (c.state === 'coming' && c.turned && d < 0.3) {
       c.state = 'waiting'
       c.heading = Math.atan2(state.stall.counter.y - c.y, state.stall.counter.x - c.x)
     }
     if (c.state === 'waiting') {
-      // The front of the queue buys, one piece at a time.
       c.timer -= dt
-      // Nothing of what it wants on the counter for a while: it takes the other good if there is any, else goes.
       if (c.slot === 0) c.patience += dt
       if (c.slot === 0 && c.patience > 5 && state.stall.stock[c.want] === 0) {
         const other: Product = c.want === 'yarn' ? 'cheese' : 'yarn'
@@ -624,8 +716,9 @@ function stepCustomers(state: IdleState, dt: number, events: IdleEvent[]): void 
       if (c.slot === 0 && c.timer <= 0 && state.stall.stock[c.want] > 0) {
         state.stall.stock[c.want]--
         c.got++
-        c.timer = 0.25
-        const price = PRICE[c.want]
+        c.timer = 0.22
+        c.patience = 0
+        const price = PRICE[c.want] + state.stall.level
         state.stall.coins += price
         state.sold[c.want]++
         events.push({ type: 'sold', product: c.want, price, customer: c.id })
@@ -656,38 +749,54 @@ function rings(state: IdleState, dt: number, events: IdleEvent[]): void {
       o.paid = 0
       apply(state, o.id, o.level, events, false)
       o.level++
+      state.purchases++
       events.push({ type: 'bought', offer: o.id, level: o.level })
     }
   }
 }
 
 function apply(state: IdleState, id: OfferId, level: number, events: IdleEvent[], loading: boolean): void {
+  const ev = loading ? undefined : events
   switch (id) {
     case 'sheep':
-      addSheep(state, loading ? state.rand() : 0.7, loading ? undefined : events)
-      addSheep(state, loading ? state.rand() : 0.4, loading ? undefined : events)
+      addSheep(state, loading ? state.rand() : 0.9, ev)
+      addSheep(state, loading ? state.rand() : 0.6, ev)
       break
     case 'basket':
-      state.basket = [7, 10, 14][level]
+      state.basket = [6, 9, 13][level]
       break
     case 'wheel':
-      state.stations[0].seconds = [0.7, 0.4][level]
+      state.stations[0].seconds = [0.65, 0.42, 0.25][level]
+      break
+    case 'crook':
+      state.crook.level = level + 1
+      break
+    case 'fence':
+      state.fence = level + 1
+      break
+    case 'towerW':
+    case 'towerE': {
+      const at = TOWER_SPOTS[id === 'towerW' ? 0 : 1]
+      const t = state.towers.find((x) => x.at === at)
+      if (t) t.level = level + 1
+      else state.towers.push({ at, level: 1, cooldown: 0 })
+      break
+    }
+    case 'stall':
+      state.stall.level = level + 1
       break
     case 'dog':
       state.day.dogs.push(newDog(state))
       break
     case 'dairy':
       state.stations[1].built = true
-      break
-    case 'meadow':
-      state.meadows.push(meadow2)
-      for (let k = 0; k < 3; k++) addSheep(state, loading ? state.rand() : 0.5, loading ? undefined : events)
+      for (let k = 0; k < 3; k++) addSheep(state, loading ? state.rand() : 0.5, ev)
       break
     case 'press':
-      state.stations[1].seconds = [1.1, 0.6][level]
+      state.stations[1].seconds = [1, 0.6][level]
       break
     case 'helper':
-      state.helper = { x: 90, y: 255.5, heading: 0, carry: [], goal: 'pick', target: 0 }
+      state.helper = { x: 87, y: 256, heading: 0, carry: [], goal: 'pick', target: 0 }
       break
     case 'bridge':
       state.bridge = true
@@ -701,21 +810,20 @@ function newDog(state: IdleState): Dog {
   return { x: sh.x - 2, y: sh.y + 1, vx: 0, vy: 0, heading: 0, job: 'heel', target: -1, command: null, commandUntil: 0, barkCooldown: 0 }
 }
 
-/** The helper (valach): carries what the wheel and the press made to the stall. */
 function stepHelper(state: IdleState, dt: number): void {
   const h = state.helper
   if (!h) return
   let goal: Vec
   if (h.goal === 'pick') {
-    const ready = state.stations.map((st, i) => ({ st, i })).filter(({ st }) => st.built && st.ready > 0)
-    if (!ready.length) {
+    const readyAt = state.stations.map((st, i) => ({ st, i })).filter(({ st }) => st.built && st.ready > 0)
+    if (!readyAt.length) {
       goal = { x: 100, y: 241 }
     } else {
-      const pick = ready.reduce((a, b) => (b.st.ready > a.st.ready ? b : a))
+      const pick = readyAt.reduce((a, b) => (b.st.ready > a.st.ready ? b : a))
       h.target = pick.i
       goal = pick.st.output
       if (near(h, goal, 1)) {
-        while (pick.st.ready > 0 && h.carry.length < 6) {
+        while (pick.st.ready > 0 && h.carry.length < 8) {
           pick.st.ready--
           h.carry.push(pick.st.to)
         }
@@ -734,60 +842,112 @@ function stepHelper(state: IdleState, dt: number): void {
   const dy = goal.y - h.y
   const d = Math.hypot(dx, dy)
   if (d > 0.2) {
-    const v = Math.min(3.4, d * 3)
+    const v = Math.min(3.6, d * 3)
     h.x += (dx / d) * v * dt
     h.y += (dy / d) * v * dt
     h.heading = Math.atan2(dy, dx)
     const p = { x: h.x, y: h.y }
     for (const b of buildingBoxes(state)) pushBox(p, b, 0.5)
-    pushOut(state.day.valley, p, 0.5, false)
     h.x = p.x
     h.y = p.y
   }
 }
 
-/** The forest edges a wolf may come out of: left and right of the meadows, and above them. */
-function wolfDen(state: IdleState, rank: number): Vec {
-  const m = state.meadows[state.meadows.length > 1 && rank % 2 ? 1 : 0]
-  const side = Math.floor(state.rand() * 3)
-  if (side === 0) return { x: YARD.x0 - 4, y: m.y0 + state.rand() * (m.y1 - m.y0) }
-  if (side === 1) return { x: YARD.x1 + 4, y: m.y0 + state.rand() * (m.y1 - m.y0) }
-  return { x: m.x0 + state.rand() * (m.x1 - m.x0), y: YARD.y0 - 4 }
+// ---------------------------------------------------------------- wolves
+
+/** Wave n (from 0): how many wolves, and the nerve of each (hits of a plain crook it takes to send one off). */
+export function waveSize(n: number): { wolves: number; nerve: number } {
+  return { wolves: Math.min(5, 1 + Math.floor((n + 1) / 2)), nerve: Math.min(10, 3 + n * 0.6) }
+}
+
+function wolfDen(state: IdleState, k: number): Vec {
+  const side = (state.wave.n + k) % 3
+  const jitter = (state.rand() - 0.5) * 16
+  if (side === 0) return { x: YARD.x0 - 6, y: 220 + jitter * 0.6 }
+  if (side === 1) return { x: YARD.x1 + 6, y: 220 + jitter * 0.6 }
+  return { x: 100 + jitter * 2, y: YARD.y0 - 6 }
+}
+
+function stepWaves(state: IdleState, dt: number, events: IdleEvent[]): void {
+  const w = state.wave
+  if (w.active) {
+    const left = state.day.wolves.some((x) => x.state === 'warning' || x.state === 'stalking' || x.state === 'herding')
+    if (!left) {
+      w.active = false
+      state.coins += w.reward
+      events.push({ type: 'waveCleared', wave: w.n, reward: w.reward })
+      w.next = WAVE_GAP
+      w.warned = false
+    }
+    return
+  }
+  // The clock only runs once the loop is learnt (the quests up to the first sale).
+  if (state.questIndex < 4) return
+  w.next -= dt
+  if (!w.warned && w.next <= 10) {
+    w.warned = true
+    events.push({ type: 'waveSoon', wave: w.n + 1 })
+  }
+  if (w.next > 0) return
+  w.n++
+  w.active = true
+  const size = waveSize(w.n - 1)
+  w.reward = 10 + w.n * 6
+  for (let k = 0; k < size.wolves; k++) {
+    const den = wolfDen(state, k)
+    let wolf = state.day.wolves.find((x) => x.state === 'waiting')
+    if (!wolf) {
+      wolf = { id: state.day.wolves.length, x: den.x, y: den.y, vx: 0, vy: 0, heading: 0, state: 'waiting', timer: 0, den, target: -1, hit: 0, bonked: false }
+      state.day.wolves.push(wolf)
+    }
+    Object.assign(wolf, { x: den.x, y: den.y, den, state: 'warning', timer: WOLF_WARN + k * 0.6, target: -1, hit: 0, bonked: false })
+    state.nerve[wolf.id] = size.nerve
+    state.breach[wolf.id] = 0
+    events.push({ type: 'wolfWarn', wolf: wolf.id })
+  }
+  events.push({ type: 'waveStart', wave: w.n, wolves: size.wolves })
+}
+
+/** Seconds a wolf works at the paddock fence before it is in, by fence tier. */
+export const FENCE_SECONDS = [1.5, 4, 7, 11] as const
+
+/** The point on the paddock fence nearest a wolf outside it. */
+function fencePoint(state: IdleState, p: Vec): Vec {
+  const pens = paddocks(state)
+  const r = { x0: pens[0].x0, y0: PADDOCK.y0, x1: pens[pens.length - 1].x1, y1: PADDOCK.y1 }
+  return { x: Math.min(r.x1, Math.max(r.x0, p.x)), y: Math.min(r.y1, Math.max(r.y0, p.y)) }
+}
+
+function inPaddock(state: IdleState, p: Vec): boolean {
+  const pens = paddocks(state)
+  return inside({ x0: pens[0].x0, y0: PADDOCK.y0, x1: pens[pens.length - 1].x1, y1: PADDOCK.y1 }, p.x, p.y, -0.6)
 }
 
 function stepWolves(state: IdleState, dt: number, events: IdleEvent[]): void {
   const { day } = state
   const sheep = alive(state).filter((s) => s.state === 'out')
-  state.nextWolf -= dt
-  if (state.nextWolf <= 0) {
-    // One wolf every 40–60 s; with the dairy built two can come together.
-    const pair = state.stations[1].built && state.rand() < 0.5 ? 2 : 1
-    state.nextWolf = 40 + state.rand() * 20
-    for (let k = 0; k < pair && sheep.length > 2; k++) {
-      const den = wolfDen(state, k)
-      let wolf = day.wolves.find((w) => w.state === 'waiting')
-      if (!wolf) {
-        wolf = { id: day.wolves.length, x: den.x, y: den.y, vx: 0, vy: 0, heading: 0, state: 'waiting', timer: 0, den, target: -1, hit: 0, bonked: false }
-        day.wolves.push(wolf)
-      }
-      Object.assign(wolf, { x: den.x, y: den.y, den, state: 'warning', timer: WOLF_WARN, target: -1, hit: 0, bonked: false })
-      events.push({ type: 'wolfWarn', wolf: wolf.id })
-    }
-  }
-  const sh = day.shepherd
   for (const w of day.wolves) {
-    if (w.state === 'waiting') continue
-    if (w.state !== 'fleeing' && near(w, sh, WOLF_SCARE)) {
-      scare(state, w, 'shepherd', events)
-      continue
-    }
     switch (w.state) {
       case 'warning':
         w.timer -= dt
-        w.heading = Math.atan2(day.flock.y - w.y, day.flock.x - w.x)
-        if (w.timer <= 0) w.state = 'stalking'
+        w.heading = Math.atan2(PADDOCK.y0 - w.y, 100 - w.x)
+        if (w.timer <= 0) {
+          w.state = 'stalking'
+          w.target = -1
+        }
         break
       case 'stalking': {
+        if (!inPaddock(state, w) && state.breach[w.id] < FENCE_SECONDS[state.fence]) {
+          // To the fence, and work at it.
+          const f = fencePoint(state, w)
+          if (Math.hypot(f.x - w.x, f.y - w.y) > 0.8) moveWolf(w, f.x, f.y, WOLF_RUN, dt)
+          else {
+            state.breach[w.id] += dt
+            w.vx = 0
+            w.vy = 0
+          }
+          break
+        }
         let prey = day.sheep[w.target]
         if (!prey || prey.state !== 'out') {
           prey = sheep.reduce<Sheep | undefined>((a, s) => (!a || Math.hypot(s.x - w.x, s.y - w.y) < Math.hypot(a.x - w.x, a.y - w.y) ? s : a), undefined)!
@@ -809,7 +969,6 @@ function stepWolves(state: IdleState, dt: number, events: IdleEvent[]): void {
       case 'herding': {
         const prey = day.sheep[w.target]
         moveWolf(w, w.den.x, w.den.y, WOLF_DRAG, dt)
-        // The sheep is pulled along in front of the wolf.
         prey.x = w.x + Math.cos(w.heading) * 1.2
         prey.y = w.y + Math.sin(w.heading) * 1.2
         prey.vx = w.vx
@@ -824,9 +983,9 @@ function stepWolves(state: IdleState, dt: number, events: IdleEvent[]): void {
         break
       }
       case 'fleeing': {
-        const away = { x: w.den.x + (w.den.x - (YARD.x0 + YARD.x1) / 2) * 0.3, y: w.den.y + (w.den.y < YARD.y0 ? -8 : 0) }
         w.hit = Math.max(0, w.hit - dt)
-        if (w.hit > 0.45) break
+        if (w.hit > 0.4) break
+        const away = { x: w.den.x < 80 ? w.den.x - 10 : w.den.x > 120 ? w.den.x + 10 : w.den.x, y: w.den.y < YARD.y0 ? w.den.y - 10 : w.den.y }
         moveWolf(w, away.x, away.y, 9, dt)
         if (near(w, away, 1.2)) w.state = 'waiting'
         break
@@ -835,7 +994,11 @@ function stepWolves(state: IdleState, dt: number, events: IdleEvent[]): void {
   }
 }
 
-function scare(state: IdleState, w: Wolf, by: 'shepherd' | 'dog', events: IdleEvent[]): void {
+/** A wolf loses nerve; at zero it runs off (and lets a sheep go). */
+function hitWolf(state: IdleState, w: Wolf, amount: number, by: 'shepherd' | 'dog' | 'tower', events: IdleEvent[], tower?: number): void {
+  state.nerve[w.id] = (state.nerve[w.id] ?? 1) - amount
+  events.push({ type: 'hit', wolf: w.id, by, tower })
+  if (state.nerve[w.id] > 0) return
   if (w.state === 'herding') {
     const prey = state.day.sheep[w.target]
     if (prey && prey.state === 'bolting') {
@@ -844,14 +1007,99 @@ function scare(state: IdleState, w: Wolf, by: 'shepherd' | 'dog', events: IdleEv
     }
   }
   w.state = 'fleeing'
-  w.hit = by === 'shepherd' ? 0.7 : 0
+  w.hit = by === 'shepherd' ? 0.6 : 0
   w.bonked = by === 'shepherd'
-  if (by === 'shepherd') {
-    const sh = state.day.shepherd
-    sh.swing = 0.55
-    sh.heading = Math.atan2(w.y - sh.y, w.x - sh.x)
-  }
   events.push({ type: 'wolfScared', wolf: w.id, by })
+}
+
+function active(w: Wolf): boolean {
+  return w.state === 'stalking' || w.state === 'herding' || w.state === 'warning'
+}
+
+/** Crook reach and nerve damage per swing, by tier. */
+export const CROOK_REACH = [3.6, 4.2, 4.8, 5.4] as const
+const CROOK_POWER = [1, 1.5, 2.2, 3] as const
+const CROOK_SECONDS = 0.45
+
+function crook(state: IdleState, dt: number, events: IdleEvent[]): void {
+  const sh = state.day.shepherd
+  state.crook.cooldown = Math.max(0, state.crook.cooldown - dt)
+  if (state.crook.cooldown > 0) return
+  const reach = CROOK_REACH[state.crook.level]
+  const w = state.day.wolves.find((x) => active(x) && near(x, sh, reach))
+  if (!w) return
+  state.crook.cooldown = CROOK_SECONDS
+  sh.swing = 0.4
+  sh.heading = Math.atan2(w.y - sh.y, w.x - sh.x)
+  hitWolf(state, w, CROOK_POWER[state.crook.level], 'shepherd', events)
+}
+
+/** Tower torch: reach and seconds between flares, by tier. */
+export const TOWER_REACH = [0, 11, 14] as const
+const TOWER_SECONDS = [0, 1.3, 0.85] as const
+
+function stepTowers(state: IdleState, dt: number, events: IdleEvent[]): void {
+  state.towers.forEach((t, i) => {
+    t.cooldown = Math.max(0, t.cooldown - dt)
+    if (t.cooldown > 0) return
+    const reach = TOWER_REACH[t.level]
+    let best: Wolf | null = null
+    let bd: number = reach
+    for (const w of state.day.wolves) {
+      if (w.state !== 'stalking' && w.state !== 'herding') continue
+      const d = Math.hypot(w.x - t.at.x, w.y - t.at.y)
+      if (d < bd) {
+        bd = d
+        best = w
+      }
+    }
+    if (!best) return
+    t.cooldown = TOWER_SECONDS[t.level]
+    hitWolf(state, best, 1, 'tower', events, i)
+  })
+}
+
+function stepDogs(state: IdleState, dt: number, events: IdleEvent[]): void {
+  const sh = state.day.shepherd
+  state.day.dogs.forEach((dog, i) => {
+    dog.barkCooldown = Math.max(0, dog.barkCooldown - dt)
+    const targets = state.day.wolves.filter((w) => w.state === 'stalking' || w.state === 'herding')
+    const taken = state.day.dogs.filter((d, j) => j < i && d.job === 'wolf').map((d) => d.target)
+    const free = targets.filter((w) => !taken.includes(w.id))
+    const pool = free.length ? free : targets
+    const target = pool.reduce<Wolf | undefined>((a, w) => (!a || Math.hypot(w.x - dog.x, w.y - dog.y) < Math.hypot(a.x - dog.x, a.y - dog.y) ? w : a), undefined)
+    let gx: number
+    let gy: number
+    let speed: number
+    if (target) {
+      gx = target.x
+      gy = target.y
+      speed = DOG_RUN
+      dog.job = 'wolf'
+      dog.target = target.id
+      if (near(dog, target, 2.2) && dog.barkCooldown === 0) {
+        dog.barkCooldown = 0.75
+        hitWolf(state, target, 1, 'dog', events)
+      }
+    } else {
+      dog.job = 'heel'
+      dog.target = -1
+      const side = i % 2 ? -1 : 1
+      gx = sh.x - Math.cos(sh.heading) * 2.2 + Math.sin(sh.heading) * 1.6 * side
+      gy = sh.y - Math.sin(sh.heading) * 2.2 - Math.cos(sh.heading) * 1.6 * side
+      speed = Math.hypot(gx - dog.x, gy - dog.y) > 4 ? DOG_RUN * 0.8 : 6
+    }
+    const dx = gx - dog.x
+    const dy = gy - dog.y
+    const d = Math.hypot(dx, dy)
+    const v = d > 0.3 ? Math.min(speed, d * 3) : 0
+    const k = Math.min(1, 12 * dt)
+    dog.vx += ((d > 1e-6 ? dx / d : 0) * v - dog.vx) * k
+    dog.vy += ((d > 1e-6 ? dy / d : 0) * v - dog.vy) * k
+    dog.x += dog.vx * dt
+    dog.y += dog.vy * dt
+    if (Math.hypot(dog.vx, dog.vy) > 0.4) dog.heading = Math.atan2(dog.vy, dog.vx)
+  })
 }
 
 function moveWolf(w: Wolf, gx: number, gy: number, speed: number, dt: number): void {
@@ -867,57 +1115,53 @@ function moveWolf(w: Wolf, gx: number, gy: number, speed: number, dt: number): v
   w.heading = Math.atan2(w.vy, w.vx)
 }
 
-function stepDog(state: IdleState, dt: number, events: IdleEvent[]): void {
-  const sh = state.day.shepherd
-  for (const dog of state.day.dogs) {
-    dog.barkCooldown = Math.max(0, dog.barkCooldown - dt)
-    const target = state.day.wolves.filter((w) => w.state === 'stalking' || w.state === 'herding').reduce<Wolf | undefined>((a, w) => (!a || Math.hypot(w.x - dog.x, w.y - dog.y) < Math.hypot(a.x - dog.x, a.y - dog.y) ? w : a), undefined)
-    let gx: number
-    let gy: number
-    let speed: number
-    if (target) {
-      gx = target.x
-      gy = target.y
-      speed = DOG_RUN
-      dog.job = 'wolf'
-      if (near(dog, target, DOG_SCARE)) scare(state, target, 'dog', events)
-    } else {
-      dog.job = 'heel'
-      // At heel, a little behind him.
-      gx = sh.x - Math.cos(sh.heading) * 2.2 + Math.sin(sh.heading) * 1.5
-      gy = sh.y - Math.sin(sh.heading) * 2.2 - Math.cos(sh.heading) * 1.5
-      speed = Math.hypot(gx - dog.x, gy - dog.y) > 4 ? DOG_RUN * 0.8 : 6
-    }
-    const dx = gx - dog.x
-    const dy = gy - dog.y
-    const d = Math.hypot(dx, dy)
-    const v = d > 0.3 ? Math.min(speed, d * 3) : 0
-    const k = Math.min(1, 12 * dt)
-    dog.vx += ((d > 1e-6 ? dx / d : 0) * v - dog.vx) * k
-    dog.vy += ((d > 1e-6 ? dy / d : 0) * v - dog.vy) * k
-    dog.x += dog.vx * dt
-    dog.y += dog.vy * dt
-    pushOut(state.day.valley, dog, 0.5, false)
-    if (Math.hypot(dog.vx, dog.vy) > 0.4) dog.heading = Math.atan2(dog.vy, dog.vx)
+// ---------------------------------------------------------------- quests
+
+function quests(state: IdleState, events: IdleEvent[], from: number): void {
+  const q = currentQuest(state)
+  if (!q) return
+  for (let i = from; i < events.length; i++) {
+    const e = events[i]
+    if (q.kind === 'shear' && e.type === 'shear') q.progress++
+    else if (q.kind === 'spin' && e.type === 'drop' && e.kind === 'wool') q.progress++
+    else if (q.kind === 'pickYarn' && e.type === 'pick' && e.kind === 'yarn') q.progress++
+    else if (q.kind === 'sell' && e.type === 'drop' && (e.kind === 'yarn' || e.kind === 'cheese')) q.progress++
+    else if (q.kind === 'cash' && e.type === 'cash') q.progress++
+  }
+  if (q.kind === 'sold') q.progress = state.sold.yarn + state.sold.cheese
+  if (q.kind === 'buy' && q.offer) q.progress = state.offers.find((x) => x.id === q.offer)!.level > 0 ? 1 : 0
+  if (q.kind === 'wave') q.progress = state.wave.active ? state.wave.n - 1 : state.wave.n
+  if (q.progress >= q.goal) {
+    q.progress = q.goal
+    state.coins += q.reward
+    state.questIndex++
+    events.push({ type: 'questDone', quest: q })
   }
 }
 
-/** Where to point a new player next (the guide arrow), or null once the loop is learnt. */
-export function guide(state: IdleState): { at: Vec; step: 'sheep' | 'wheel' | 'yarn' | 'stall' | 'cash' | 'ring' } | null {
-  if (state.sold.yarn > 0 && state.offers[0].level > 0) return null
-  const sh = state.day.shepherd
-  if (state.stall.coins > 0) return { at: state.stall.cash, step: 'cash' }
-  if (state.carry.includes('yarn')) return { at: state.stall.drop, step: 'stall' }
+/** Where the quest (or a wolf) wants him next: the guide arrow. */
+export function guide(state: IdleState): Vec | null {
+  const wolf = state.day.wolves.find((w) => w.state === 'herding') ?? state.day.wolves.find((w) => w.state === 'stalking')
+  if (wolf) return wolf
+  const q = currentQuest(state)
+  if (!q) return null
   const wheel = state.stations[0]
-  if (wheel.ready > 0) return { at: wheel.output, step: 'yarn' }
-  if (state.carry.includes('wool')) return { at: wheel.input, step: 'wheel' }
-  if (wheel.queue > 0) return { at: wheel.output, step: 'yarn' }
-  if (state.sold.yarn > 0 && state.coins >= PRICES.sheep[0]) return { at: OFFER_SPOTS.sheep, step: 'ring' }
-  const full = state.day.sheep.filter((s) => s.state === 'out' && s.wool >= 1)
-  if (full.length) {
-    const s = full.reduce((a, b) => (Math.hypot(b.x - sh.x, b.y - sh.y) < Math.hypot(a.x - sh.x, a.y - sh.y) ? b : a))
-    return { at: { x: s.x, y: s.y }, step: 'sheep' }
+  switch (q.kind) {
+    case 'shear':
+      return state.carry.length >= state.basket ? wheel.input : SHEAR_SPOT
+    case 'spin':
+      return state.carry.includes('wool') ? wheel.input : SHEAR_SPOT
+    case 'pickYarn':
+      return wheel.output
+    case 'sell':
+      return state.carry.includes('yarn') ? state.stall.drop : wheel.ready > 0 || wheel.queue > 0 ? wheel.output : state.carry.includes('wool') ? wheel.input : SHEAR_SPOT
+    case 'cash':
+      return state.stall.coins > 0 ? state.stall.cash : state.stall.drop
+    case 'buy': {
+      const o = state.offers.find((x) => x.id === q.offer)!
+      return offerVisible(state, o) && state.coins + o.paid >= o.prices[o.level] ? o.at : null
+    }
+    default:
+      return null
   }
-  return null
 }
-

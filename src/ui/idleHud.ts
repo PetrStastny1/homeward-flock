@@ -1,5 +1,5 @@
 import { t, type TextKey } from '../i18n/i18n.ts'
-import { offerVisible, type IdleEvent, type IdleState, type OfferId } from '../game/logic/idle.ts'
+import { SHEAR_SPOT, currentQuest, offerVisible, waveSize, type IdleEvent, type IdleState, type OfferId, type Quest } from '../game/logic/idle.ts'
 import { icon, type IconName } from './icons.ts'
 
 /** What the HUD needs from the pasture: world to screen. */
@@ -7,7 +7,7 @@ export interface Projector {
   toScreen(x: number, y: number, width: number, height: number, lift?: number): { x: number; y: number; behind: boolean }
 }
 
-const OFFER_ICON: Record<OfferId, IconName> = { sheep: 'sheep', basket: 'basket', wheel: 'yarn', dog: 'dog', dairy: 'dairy', meadow: 'fence', press: 'cheese', helper: 'hat', bridge: 'bridge' }
+const OFFER_ICON: Record<OfferId, IconName> = { sheep: 'sheep', basket: 'basket', wheel: 'yarn', crook: 'target', fence: 'fence', towerW: 'lantern', stall: 'hut', dog: 'dog', towerE: 'lantern', dairy: 'dairy', press: 'cheese', helper: 'hat', bridge: 'bridge' }
 
 /**
  * The salaš HUD: the purse and the basket in the green bar, the pause button, labels over the rings (what it
@@ -30,6 +30,16 @@ export class IdleHud {
   private readonly stickKnob: HTMLElement
   private readonly hint: HTMLElement
   private hintFor = 0
+  private readonly quest: HTMLElement
+  private readonly questIcon: HTMLElement
+  private readonly questText: HTMLElement
+  private readonly questBar: HTMLElement
+  private readonly questReward: HTMLElement
+  private readonly waveChip: HTMLElement
+  private readonly waveText: HTMLElement
+  private readonly banner: HTMLElement
+  private shownQuest = ''
+  private shownWave = ''
   private shownCoins = -1
   private shownBasket = ''
   private shownSheep = -1
@@ -72,7 +82,37 @@ export class IdleHud {
     corner.className = 'corner'
     corner.append(this.pause)
     row.append(spacer, corner)
+    // The quest: what to do now, how far, and what it pays.
+    this.quest = document.createElement('div')
+    this.quest.className = 'idle-quest'
+    this.quest.dataset.testid = 'idle-quest'
+    this.questIcon = document.createElement('span')
+    this.questText = document.createElement('span')
+    this.questText.className = 'idle-quest-text'
+    const track = document.createElement('div')
+    track.className = 'idle-quest-track'
+    this.questBar = document.createElement('div')
+    this.questBar.className = 'idle-quest-fill'
+    track.append(this.questBar)
+    this.questReward = document.createElement('span')
+    this.questReward.className = 'idle-quest-reward'
+    const body = document.createElement('div')
+    body.className = 'idle-quest-body'
+    body.append(this.questText, track)
+    this.quest.append(this.questIcon, body, this.questReward)
+    // The wolf clock.
+    this.waveChip = document.createElement('div')
+    this.waveChip.className = 'idle-wave'
+    this.waveChip.dataset.testid = 'idle-wave'
+    this.waveText = document.createElement('span')
+    this.waveChip.append(icon('wolfHead'), this.waveText)
+    this.waveChip.hidden = true
+    spacer.append(this.quest, this.waveChip)
+    spacer.className = 'idle-left'
     top.append(bar, row)
+    this.banner = document.createElement('div')
+    this.banner.className = 'idle-banner'
+    this.banner.hidden = true
     this.layer = document.createElement('div')
     this.layer.className = 'idle-layer'
     this.stickRing = document.createElement('div')
@@ -83,7 +123,7 @@ export class IdleHud {
     this.hint = document.createElement('div')
     this.hint.className = 'hint'
     this.hint.append(icon('hand'), document.createTextNode(keyboard ? t('idleHintKeys') : t('idleHintTouch')))
-    root.append(this.layer, top, this.stickRing, this.hint)
+    root.append(this.layer, top, this.banner, this.stickRing, this.hint)
   }
 
   stick(at: { x: number; y: number } | null, knob = { x: 0, y: 0 }): void {
@@ -124,6 +164,8 @@ export class IdleHud {
       this.basketValue.textContent = basket
       this.basketChip.classList.toggle('full', state.carry.length >= state.basket)
     }
+    this.updateQuest(state)
+    this.updateWave(state)
     const sheep = state.day.sheep.filter((s) => s.state !== 'gone').length
     if (sheep !== this.shownSheep) {
       this.shownSheep = sheep
@@ -164,6 +206,7 @@ export class IdleHud {
       ]),
       { at: state.stall.drop, name: 'hut', show: true, count: state.stall.stock.yarn + state.stall.stock.cheese },
       { at: state.stall.cash, name: 'coin', show: true, count: state.stall.coins },
+      { at: SHEAR_SPOT, name: 'shears', show: true, count: 0 },
     ]
     pads.forEach((p, i) => {
       let node = this.padTags[i]
@@ -185,6 +228,48 @@ export class IdleHud {
     })
     this.updateWolves(state, view, width, height)
   }
+
+  private updateQuest(state: IdleState): void {
+    const q = currentQuest(state)
+    if (!q) {
+      this.quest.hidden = true
+      return
+    }
+    const key = `${state.questIndex}:${q.progress}`
+    if (key === this.shownQuest) return
+    this.shownQuest = key
+    this.quest.hidden = false
+    this.questIcon.replaceChildren(icon(questIcon(q)))
+    this.questText.textContent = questText(q)
+    this.questBar.style.width = `${Math.round((q.progress / q.goal) * 100)}%`
+    this.questReward.replaceChildren(...(q.reward ? [icon('coin'), document.createTextNode(`${q.reward}`)] : []))
+    this.questReward.hidden = !q.reward
+  }
+
+  private updateWave(state: IdleState): void {
+    const w = state.wave
+    const show = state.questIndex >= 4 || w.n > 0
+    this.waveChip.hidden = !show
+    if (!show) return
+    const wolves = state.day.wolves.filter((x) => x.state === 'warning' || x.state === 'stalking' || x.state === 'herding').length
+    const text = w.active ? t('waveNow', { n: wolves }) : t('waveIn', { s: `${Math.max(0, Math.ceil(w.next))}` })
+    if (text !== this.shownWave) {
+      this.shownWave = text
+      this.waveText.textContent = text
+      this.waveChip.classList.toggle('on', w.active)
+      this.waveChip.classList.toggle('soon', !w.active && w.next <= 10)
+    }
+  }
+
+  private showBanner(text: string, name: IconName, kind: 'bad' | 'good'): void {
+    this.banner.replaceChildren(icon(name), document.createTextNode(text))
+    this.banner.className = `idle-banner ${kind}`
+    this.banner.hidden = false
+    clearTimeout(this.bannerTimer)
+    this.bannerTimer = setTimeout(() => (this.banner.hidden = true), 2200)
+  }
+
+  private bannerTimer: ReturnType<typeof setTimeout> | undefined = undefined
 
   private updateWolves(state: IdleState, view: Projector, width: number, height: number): void {
     const active = state.day.wolves.filter((w) => w.state === 'warning' || w.state === 'stalking' || w.state === 'herding')
@@ -217,6 +302,17 @@ export class IdleHud {
       }
       const inside = !at.behind && x > pad && x < width - pad && y > top && y < height - pad
       m.classList.toggle('grab', w.state === 'herding')
+      const full = waveSize(Math.max(0, state.wave.n - 1)).nerve
+      const left = Math.max(0, (state.nerve[w.id] ?? full) / full)
+      let bar = m.querySelector<HTMLElement>('.idle-nerve > div')
+      if (!bar) {
+        const track = document.createElement('div')
+        track.className = 'idle-nerve'
+        bar = document.createElement('div')
+        track.append(bar)
+        m.append(track)
+      }
+      bar.style.width = `${Math.round(left * 100)}%`
       const cx = Math.min(width - pad, Math.max(pad, x))
       const cy = Math.min(height - pad, Math.max(top, y))
       m.style.left = `${cx}px`
@@ -244,7 +340,12 @@ export class IdleHud {
       } else if (e.type === 'bought') {
         const o = state.offers.find((x) => x.id === e.offer)!
         this.float(t(`offer.${e.offer}` as TextKey), OFFER_ICON[e.offer], view.toScreen(o.at.x, o.at.y, width, height, 3), 'gold')
-      } else if (e.type === 'sold') {
+      } else if (e.type === 'questDone') {
+        this.float(e.quest.reward ? `${t('questDone')} +${e.quest.reward}` : t('questDone'), 'check', view.toScreen(sh.x, sh.y, width, height, 7), 'gold')
+      } else if (e.type === 'waveSoon') this.showBanner(t('waveSoon'), 'wolfHead', 'bad')
+      else if (e.type === 'waveStart') this.showBanner(t('waveStart', { n: e.wave }), 'wolfHead', 'bad')
+      else if (e.type === 'waveCleared') this.showBanner(t('waveCleared', { n: e.reward }), 'coin', 'good')
+      else if (e.type === 'sold') {
         // A small coin pops over the counter for every sale.
         this.float(`+${e.price}`, 'coin', view.toScreen(state.stall.counter.x, state.stall.counter.y, width, height, 3.5), 'small')
       }
@@ -291,4 +392,30 @@ export class IdleHud {
     card.append(h, p, stats, ok)
     this.root.append(card)
   }
+}
+
+function questIcon(q: Quest): IconName {
+  switch (q.kind) {
+    case 'shear':
+      return 'shears'
+    case 'spin':
+      return 'wool'
+    case 'pickYarn':
+      return 'yarn'
+    case 'sell':
+    case 'sold':
+      return 'hut'
+    case 'cash':
+      return 'coin'
+    case 'wave':
+      return 'wolfHead'
+    case 'buy':
+      return OFFER_ICON[q.offer!]
+  }
+}
+
+function questText(q: Quest): string {
+  const n = `${q.progress}/${q.goal}`
+  if (q.kind === 'buy') return t('questBuy', { what: t(`offer.${q.offer}` as TextKey) })
+  return t(`quest.${q.kind}` as TextKey, { n })
 }

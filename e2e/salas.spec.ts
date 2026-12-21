@@ -11,7 +11,7 @@ test('salaš: the title starts it, the HUD shows purse, basket and flock, and th
   await expect(page.getByTestId('idle-coins')).toHaveText('0')
   await expect(page.getByTestId('idle-basket')).toHaveText('0/4')
   await expect(page.getByTestId('idle-sheep')).toHaveText('4')
-  await expect(page.getByTestId('ring-sheep')).toBeVisible()
+  await expect(page.getByTestId('idle-quest')).toBeVisible()
   await page.waitForFunction(() => (window as unknown as Hook).homeward?.salas?.())
   await page.evaluate(() => (window as unknown as Hook).homeward.salasBot(true))
   await page.waitForFunction(() => ((window as unknown as Hook).homeward.salas()?.sold.yarn ?? 0) >= 3, null, { timeout: 60000 })

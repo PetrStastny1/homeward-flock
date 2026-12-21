@@ -483,20 +483,37 @@ function reactSalas(events: IdleEvent[]): void {
         sound.select()
         break
       case 'wolfWarn':
-        sound.howl()
         break
       case 'wolfGrab':
         sound.growl()
         buzz([40, 30, 40])
         break
-      case 'wolfScared':
+      case 'hit':
         if (e.by === 'shepherd') {
           sound.bonk()
           pasture?.bonk(e.wolf)
-        } else {
-          sound.bark()
-          pasture?.bark(0)
-        }
+          buzz(15)
+        } else if (e.by === 'dog') sound.bark()
+        else sound.woolTick(4)
+        break
+      case 'wolfScared':
+        sound.howl()
+        break
+      case 'waveSoon':
+        sound.horn()
+        break
+      case 'waveStart':
+        sound.growl()
+        buzz([60, 40, 60])
+        break
+      case 'waveCleared':
+        sound.bell()
+        for (let i = 0; i < 6; i++) setTimeout(() => sound.coin(i), i * 70)
+        saveSalas()
+        break
+      case 'questDone':
+        sound.select()
+        sound.coin(3)
         break
       case 'sheepLost':
         sound.bleat(0.8)

@@ -441,3 +441,24 @@ h2 { font-size: var(--text-xl); color: var(--ink-display); }
 .idle-end-stats span { display: inline-flex; align-items: center; gap: 4px; }
 .idle-end-stats .icon { width: 34px; height: 34px; }
 @media (prefers-reduced-motion: reduce) { .idle-float, .idle-tag.afford { animation: none; } }
+.idle-left { display: grid; gap: 6px; justify-items: start; min-width: 0; max-width: calc(100vw - 96px); }
+.idle-quest { display: flex; align-items: center; gap: 6px; padding: 5px 10px 5px 5px; border-radius: var(--radius); background: linear-gradient(180deg, var(--linen-hi), var(--linen)); box-shadow: var(--card-edge), var(--lip), 0 6px 14px rgba(40, 30, 20, 0.16); max-width: 300px; pointer-events: none; }
+.idle-quest > .icon { width: 34px; height: 34px; flex: none; }
+.idle-quest-body { display: grid; gap: 4px; min-width: 0; }
+.idle-quest-text { font-weight: var(--weight-display); font-size: var(--text-s); line-height: 1.1; color: var(--ink); }
+.idle-quest-track { height: 7px; border-radius: 4px; background: var(--linen-deep); overflow: hidden; }
+.idle-quest-fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--meadow-hi), var(--meadow)); transition: width var(--mid); }
+.idle-quest-reward { display: inline-flex; align-items: center; gap: 2px; font-weight: var(--weight-display); font-size: var(--text-s); color: var(--gold-dark); }
+.idle-quest-reward .icon { width: 20px; height: 20px; }
+.idle-wave { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px 0 4px; border-radius: 999px; background: rgba(36, 30, 22, 0.62); color: var(--linen-hi); font-weight: var(--weight-display); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+.idle-wave .icon { width: 26px; height: 26px; }
+.idle-wave.soon { background: var(--amber); color: #fff; animation: pulse 0.6s ease-in-out infinite alternate; }
+.idle-wave.on { background: var(--enemy); color: #fff; animation: pulse 0.4s ease-in-out infinite alternate; }
+.idle-banner { position: absolute; left: 50%; top: 32%; translate: -50% 0; display: flex; align-items: center; gap: 8px; max-width: 86vw; padding: 8px 16px 8px 8px; border-radius: var(--radius); font-weight: var(--weight-display); font-size: var(--text-m); line-height: 1.15; text-align: center; pointer-events: none; animation: idle-pop 2.2s ease-out forwards; }
+.idle-banner .icon { width: 36px; height: 36px; flex: none; }
+.idle-banner.bad { background: var(--enemy); color: #fff; box-shadow: 0 4px 0 rgba(60, 10, 5, 0.5); }
+.idle-banner.good { background: linear-gradient(180deg, var(--gold-hi), var(--gold)); color: var(--ink); box-shadow: 0 4px 0 var(--gold-dark); }
+@keyframes idle-pop { 0% { opacity: 0; transform: scale(0.7); } 10% { opacity: 1; transform: scale(1.06); } 18% { transform: scale(1); } 85% { opacity: 1; } 100% { opacity: 0; } }
+.idle-nerve { position: absolute; left: 4px; right: 4px; bottom: -12px; height: 6px; border-radius: 3px; background: rgba(36, 30, 22, 0.6); overflow: hidden; }
+.idle-nerve > div { height: 100%; background: var(--gold); transition: width var(--fast); }
+@media (prefers-reduced-motion: reduce) { .idle-banner, .idle-wave.on, .idle-wave.soon { animation: none; } }

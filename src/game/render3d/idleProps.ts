@@ -20,7 +20,7 @@ import {
   type Scene,
 } from 'three'
 import { VALLEY_LENGTH, VALLEY_WIDTH } from '../logic/config.ts'
-import { DAIRY_HUT, STALL, WHEEL_HUT, guide, offerVisible, type IdleEvent, type IdleState, type ItemKind } from '../logic/idle.ts'
+import { DAIRY_HUT, PADDOCK, PADDOCK_2, SHEAR_SPOT, STALL, TOWER_REACH, TOWER_SPOTS, WHEEL_HUT, guide, offerVisible, ready, type IdleEvent, type IdleState, type ItemKind } from '../logic/idle.ts'
 import { SHEPHERD_SCALE } from './scale.ts'
 
 /**
@@ -93,6 +93,13 @@ export class IdleProps {
   private readonly arrow: Mesh
   private readonly fullMarks: InstancedMesh
   private wheelSpin = 0
+  private stall: Group
+  private readonly fenceGroup = new Group()
+  private fenceKey = ''
+  private readonly towers: Group[] = []
+  private readonly flares: { mesh: Mesh; from: Vector3; to: Vector3; t: number }[] = []
+  private readonly flareGeo = new SphereGeometry(0.35, 8, 6)
+  private readonly flareMat = new MeshBasicMaterial({ color: '#ffb347' })
 
   private readonly scene: Scene
 
@@ -113,7 +120,15 @@ export class IdleProps {
     this.group.add(this.coins)
     this.wheel = this.buildWheelHut()
     this.dairy = this.buildDairy()
-    this.group.add(this.wheel, this.dairy, this.buildStall())
+    this.stall = this.buildStall()
+    this.group.add(this.wheel, this.dairy, this.stall, this.fenceGroup)
+    for (const at of TOWER_SPOTS) {
+      const t = this.buildTower()
+      t.position.copy(v3(at.x, at.y))
+      t.visible = false
+      this.towers.push(t)
+      this.group.add(t)
+    }
     // The guide arrow: an orange cone pointing down, bobbing over the next thing to do.
     this.arrow = new Mesh(new ConeGeometry(0.7, 1.6, 4), new MeshBasicMaterial({ color: '#f08a1c' }))
     this.arrow.rotation.x = Math.PI
@@ -185,6 +200,67 @@ export class IdleProps {
     return g
   }
 
+  /** A wooden watchtower with a torch basket on top (it flares at a wolf in reach). */
+  private buildTower(): Group {
+    const g = new Group()
+    for (const [px, pz] of [[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) {
+      const leg = box(g, 0.28, 5.6, 0.28, '#7a4f2c', px, 0, pz)
+      leg.rotation.z = px * 0.03
+    }
+    box(g, 2.6, 0.22, 2.6, '#9a6a3d', 0, 4.6, 0)
+    for (const [w, d, x, z] of [[2.6, 0.12, 0, -1.25], [2.6, 0.12, 0, 1.25], [0.12, 2.6, -1.25, 0], [0.12, 2.6, 1.25, 0]] as const) box(g, w, 0.7, d, '#8a5a33', x, 4.8, z)
+    const roof = new Mesh(new ConeGeometry(2.1, 1.6, 4), mat('#6e4a2a'))
+    roof.rotation.y = Math.PI / 4
+    roof.position.set(0, 6.9, 0)
+    g.add(roof)
+    const flame = new Mesh(new ConeGeometry(0.4, 0.9, 8), new MeshBasicMaterial({ color: '#ffb347' }))
+    flame.position.set(0, 5.7, 0)
+    flame.name = 'flame'
+    g.add(flame)
+    const reach = new Mesh(new RingGeometry(0.98, 1, 64).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.35, depthWrite: false }))
+    reach.name = 'reach'
+    reach.position.y = 0.05
+    g.add(reach)
+    return g
+  }
+
+  /** The paddock fence (posts and rails; taller and doubled with its tiers), one gap at the shearing spot. */
+  private buildFence(state: IdleState): void {
+    this.fenceGroup.clear()
+    const pens = state.stations[1].built ? [PADDOCK, PADDOCK_2] : [PADDOCK]
+    const r = { x0: pens[0].x0, y0: PADDOCK.y0, x1: pens[pens.length - 1].x1, y1: PADDOCK.y1 }
+    const tier = state.fence
+    const h = 1 + tier * 0.35
+    const colour = tier >= 2 ? '#6e4a2a' : '#9a6a3d'
+    const side = (ax: number, ay: number, bx: number, by: number) => {
+      const len = Math.hypot(bx - ax, by - ay)
+      const n = Math.max(1, Math.round(len / (tier >= 1 ? 1.6 : 2.4)))
+      for (let i = 0; i <= n; i++) {
+        const x = ax + ((bx - ax) * i) / n
+        const y = ay + ((by - ay) * i) / n
+        // The shearing gap on the south side.
+        if (by === ay && ay === r.y1 && Math.abs(x - SHEAR_SPOT.x) < 1.5) continue
+        const post = box(this.fenceGroup, 0.22, h + 0.2, 0.22, colour, 0, 0, 0)
+        post.position.copy(v3(x, y, (h + 0.2) / 2))
+      }
+      const mid = v3((ax + bx) / 2, (ay + by) / 2)
+      const ang = Math.atan2(bx - ax, by - ay)
+      for (let k = 1; k <= 2 + Math.min(1, tier); k++) {
+        const rail = box(this.fenceGroup, 0.1, 0.12, len, colour, 0, 0, 0)
+        rail.position.set(mid.x, (h * k) / (3 + Math.min(1, tier)), mid.z)
+        rail.rotation.y = ang
+      }
+    }
+    side(r.x0, r.y0, r.x1, r.y0)
+    side(r.x0, r.y0, r.x0, r.y1)
+    side(r.x1, r.y0, r.x1, r.y1)
+    side(r.x0, r.y1, SHEAR_SPOT.x - 1.6, r.y1)
+    side(SHEAR_SPOT.x + 1.6, r.y1, r.x1, r.y1)
+    // A little shearing bench in the gap.
+    const bench = box(this.fenceGroup, 1.6, 0.5, 0.8, '#b07a44', 0, 0, 0)
+    bench.position.copy(v3(SHEAR_SPOT.x + 2.4, r.y1 + 1.2, 0.25))
+  }
+
   private buildStall(): Group {
     const g = new Group()
     g.position.copy(v3((STALL.x0 + STALL.x1) / 2, (STALL.y0 + STALL.y1) / 2 - 0.5))
@@ -213,6 +289,15 @@ export class IdleProps {
         this.fly(e.type === 'shear' ? 'wool' : 'milk', v3(s.x, s.y, 1.2), back())
       } else if (e.type === 'drop') this.fly(e.kind, back(), v3(e.at.x, e.at.y, 0.5))
       else if (e.type === 'pick') this.fly(e.kind, v3(e.at.x, e.at.y, 0.5), back())
+      else if (e.type === 'hit' && e.by === 'tower' && e.tower !== undefined) {
+        const t = state.towers[e.tower]
+        const w = state.day.wolves[e.wolf]
+        if (t && w && this.flares.length < 12) {
+          const mesh = new Mesh(this.flareGeo, this.flareMat)
+          this.group.add(mesh)
+          this.flares.push({ mesh, from: v3(t.at.x, t.at.y, 5.8), to: v3(w.x, w.y, 1), t: 0 })
+        }
+      }
     }
   }
 
@@ -289,7 +374,39 @@ export class IdleProps {
     const spin = this.wheel.getObjectByName('spin')
     if (spin) spin.rotation.x = this.wheelSpin
     this.dairy.visible = state.stations[1].built
+    this.stall.scale.setScalar(1 + state.stall.level * 0.14)
 
+    const key = `${state.fence}:${state.stations[1].built}`
+    if (key !== this.fenceKey) {
+      this.fenceKey = key
+      this.buildFence(state)
+    }
+    TOWER_SPOTS.forEach((at, i) => {
+      const t = state.towers.find((x) => x.at === at)
+      const g = this.towers[i]
+      g.visible = !!t
+      if (!t) return
+      g.scale.setScalar(t.level >= 2 ? 1.15 : 1)
+      const flame = g.getObjectByName('flame')
+      if (flame) flame.scale.setScalar(1 + (reduceMotion ? 0 : Math.sin(now * 13 + i) * 0.15) + (t.cooldown > 0.6 ? 0.5 : 0))
+      const reach = g.getObjectByName('reach')
+      if (reach) {
+        const r = TOWER_REACH[t.level] / g.scale.x
+        reach.scale.set(r, 1, r)
+        reach.visible = state.wave.active
+      }
+    })
+    for (let i = this.flares.length - 1; i >= 0; i--) {
+      const f = this.flares[i]
+      f.t += dt / 0.3
+      if (f.t >= 1) {
+        this.group.remove(f.mesh)
+        this.flares.splice(i, 1)
+        continue
+      }
+      f.mesh.position.copy(f.from).lerp(f.to, f.t)
+      f.mesh.position.y += Math.sin(f.t * Math.PI) * 1.5
+    }
     this.updatePads(state, now, reduceMotion)
     this.updateRings(state, now, reduceMotion)
     this.updateFigures(state, dt)
@@ -314,12 +431,13 @@ export class IdleProps {
       }
       this.pad('#7fbf5f').userData.at = state.stall.drop
       this.pad('#f2b62c').userData.at = state.stall.cash
+      this.pad('#f6f1e4').userData.at = SHEAR_SPOT
     }
     const sh = state.day.shepherd
     this.pads.forEach((p, i) => {
       const at = p.userData.at as { x: number; y: number }
       const station = state.stations[Math.floor(i / 2)]
-      p.visible = i >= 4 || station.built
+      p.visible = i >= 4 || (station?.built ?? true)
       p.position.copy(v3(at.x, at.y, 0.06))
       const near = Math.hypot(sh.x - at.x, sh.y - at.y) < 2.6
       const pulse = reduceMotion ? 0 : Math.sin(now * 5) * 0.04
@@ -423,8 +541,7 @@ export class IdleProps {
     const q = new Quaternion()
     let n = 0
     for (const s of state.day.sheep) {
-      if (s.state !== 'out' || n >= 48) continue
-      if (s.wool < 1 && !(state.stations[1].built && s.milk >= 1)) continue
+      if (n >= 48 || !ready(state, s)) continue
       const bob = reduceMotion ? 0 : Math.sin(now * 5 + s.id) * 0.18
       m.compose(v3(s.x, s.y, 3.1 + bob), q, new Vector3(1, 1, 1))
       this.fullMarks.setMatrixAt(n++, m)
@@ -437,5 +554,5 @@ export class IdleProps {
 }
 
 function guideTarget(state: IdleState): { x: number; y: number } | null {
-  return guide(state)?.at ?? null
+  return guide(state)
 }
